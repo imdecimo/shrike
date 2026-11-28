@@ -213,23 +213,30 @@ func validateCheckerScript(checkerDir, raw string) string {
 	return ""
 }
 
+// checkerPathError carries user-facing checker path messages verbatim.
+// The sentences start with "Checker", so wrapping them in a plain
+// errors.New would trip staticcheck's ST1005.
+type checkerPathError string
+
+func (e checkerPathError) Error() string { return string(e) }
+
 // ResolveCheckerScript resolves a checker path relative to CHECKER_DIR and
 // returns the symlink-resolved absolute path. Absolute paths and ".." escapes
 // are rejected before any filesystem access.
 func ResolveCheckerScript(checkerDir, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", errors.New("Checker 脚本路径不能为空")
+		return "", checkerPathError("Checker 脚本路径不能为空")
 	}
 	if utf8.RuneCountInString(raw) > checkerPathMaxLen {
-		return "", fmt.Errorf("Checker 脚本路径不能超过 %d 个字符", checkerPathMaxLen)
+		return "", checkerPathError(fmt.Sprintf("Checker 脚本路径不能超过 %d 个字符", checkerPathMaxLen))
 	}
 	if filepath.IsAbs(raw) {
-		return "", errors.New("Checker 脚本路径必须是相对 CHECKER_DIR 的路径")
+		return "", checkerPathError("Checker 脚本路径必须是相对 CHECKER_DIR 的路径")
 	}
 	cleaned := filepath.Clean(raw)
 	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
-		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
+		return "", checkerPathError("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 
 	base, err := filepath.Abs(checkerDir)
@@ -238,7 +245,7 @@ func ResolveCheckerScript(checkerDir, raw string) (string, error) {
 	}
 	candidate := filepath.Join(base, cleaned)
 	if !withinDir(base, candidate) {
-		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
+		return "", checkerPathError("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 	// Resolve symlinks so a link inside CHECKER_DIR cannot point outside it.
 	resolvedBase, err := filepath.EvalSymlinks(base)
@@ -247,20 +254,20 @@ func ResolveCheckerScript(checkerDir, raw string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return "", errors.New("Checker 脚本不存在")
+		return "", checkerPathError("Checker 脚本不存在")
 	}
 	if !withinDir(resolvedBase, resolved) {
-		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
+		return "", checkerPathError("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return "", errors.New("Checker 脚本不存在")
+		return "", checkerPathError("Checker 脚本不存在")
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("Checker 脚本必须是普通文件")
+		return "", checkerPathError("Checker 脚本必须是普通文件")
 	}
 	if info.Mode().Perm()&0o111 == 0 {
-		return "", errors.New("Checker 脚本不可执行")
+		return "", checkerPathError("Checker 脚本不可执行")
 	}
 	return resolved, nil
 }

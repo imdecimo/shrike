@@ -56,7 +56,7 @@ func (d *DockerRuntime) EnsureImage(ctx context.Context, name string) (string, e
 	if err != nil {
 		return "", err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	// Draining the pull stream is required for the pull to finish. A registry
 	// error is surfaced by the follow-up inspect, not by io.Copy.
 	_, _ = io.Copy(io.Discard, rc)
@@ -269,7 +269,7 @@ func (d *DockerRuntime) Logs(ctx context.Context, handle Handle, tail int) (stri
 	if err != nil {
 		return "", err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	var buf bytes.Buffer
 	if _, err := stdcopy.StdCopy(&buf, &buf, io.LimitReader(rc, 8<<10)); err != nil {
 		return "", err

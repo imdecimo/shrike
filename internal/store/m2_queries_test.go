@@ -291,21 +291,21 @@ func TestM2ClaimJobPrefersLowestRunAtAndSkipsLocked(t *testing.T) {
 	}
 	claimedA, err := q.WithTx(tx).ClaimJob(ctx, lockedBy("tx-1"))
 	if err != nil {
-		tx.Rollback(ctx)
+		_ = tx.Rollback(ctx)
 		t.Fatalf("ClaimJob in tx: %v", err)
 	}
 	if claimedA.ID != jobA.ID || claimedA.Status != "running" || claimedA.Attempts != 1 || claimedA.LockedBy.String != "tx-1" {
-		tx.Rollback(ctx)
+		_ = tx.Rollback(ctx)
 		t.Fatalf("first claim = %+v, want job %d running/attempts 1/locked by tx-1", claimedA, jobA.ID)
 	}
 
 	claimedB, err := q.ClaimJob(ctx, lockedBy("worker-2"))
 	if err != nil {
-		tx.Rollback(ctx)
+		_ = tx.Rollback(ctx)
 		t.Fatalf("ClaimJob while row locked: %v", err)
 	}
 	if claimedB.ID != jobB.ID {
-		tx.Rollback(ctx)
+		_ = tx.Rollback(ctx)
 		t.Fatalf("claim with SKIP LOCKED = job %d, want %d (skip the row locked by tx-1)", claimedB.ID, jobB.ID)
 	}
 	if err := tx.Rollback(ctx); err != nil {

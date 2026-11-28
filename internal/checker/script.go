@@ -55,7 +55,7 @@ func (s *Script) run(parent context.Context, sub string, in Input) Result {
 	if err != nil {
 		return Result{Status: StatusError, Message: "创建临时目录失败"}
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 
 	cmd := exec.CommandContext(ctx, s.path, sub)
 	cmd.Dir = work

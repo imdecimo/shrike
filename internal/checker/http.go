@@ -48,7 +48,7 @@ func (h *HTTP) Check(ctx context.Context, in Input) Result {
 	if err != nil {
 		return Result{Status: StatusDown, Message: "请求失败: " + err.Error(), LatencyMS: time.Since(start).Milliseconds()}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	expected := false
 	for _, code := range h.cfg.ExpectedStatus {

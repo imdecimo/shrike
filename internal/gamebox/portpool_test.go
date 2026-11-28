@@ -178,7 +178,7 @@ func TestPortFree(t *testing.T) {
 	if err != nil {
 		t.Skipf("cannot bind 45999: %v", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	if PortFree(45999) {
 		t.Fatalf("bound port reported free")
 	}

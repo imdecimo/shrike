@@ -18,7 +18,7 @@ func TestDockerLifecycleIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("docker client: %v", err)
 	}
-	defer rt.Close()
+	defer func() { _ = rt.Close() }()
 	if err := rt.Ping(ctx); err != nil {
 		t.Skipf("docker engine unavailable: %v", err)
 	}
