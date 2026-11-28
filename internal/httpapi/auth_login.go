@@ -60,7 +60,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := clientIP(r)
+	ip := h.clientIP(r)
 	// 第二维度按 IP 限流：单个来源即使不停更换用户名，能触发的 argon2 校验次数也有上限。
 	if !h.loginLimiter.Allow("login:ip:"+ip, h.loginPerIPRate, h.loginPerIPBurst) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "尝试过于频繁，请稍后再试")
@@ -117,7 +117,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 	expires := time.Now().Add(auth.SessionTTL)
 	if err := h.q.CreateSession(r.Context(), db.CreateSessionParams{
 		ID: s.TokenHash, UserID: user.ID, CsrfToken: s.CSRFToken,
-		Ip: clientIP(r), UserAgent: r.UserAgent(), ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
+		Ip: h.clientIP(r), UserAgent: r.UserAgent(), ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
 	}); err != nil {
 		h.log.Error("create session", "error", err, "user_id", user.ID)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")

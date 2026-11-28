@@ -53,19 +53,40 @@ func TestLoadProductionCookieSecure(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsEmptyBootstrapToken(t *testing.T) {
+	env := validEnv()
+	env["ADMIN_BOOTSTRAP_TOKEN"] = ""
+	setEnv(t, env)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() with empty ADMIN_BOOTSTRAP_TOKEN error = %v (main enforces it only when no admin exists)", err)
+	}
+}
+
+func TestLoadAllowsNonPlaceholderSecrets(t *testing.T) {
+	env := validEnv()
+	env["SECRET_KEY"] = "8c1d0f6a2b4e7d9c0a3f5e8b1d4c7a0e"
+	env["ADMIN_BOOTSTRAP_TOKEN"] = "9f3a7c1e5b8d2f4a6c0e3b7d1f5a9c2e"
+	setEnv(t, env)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() with generated-looking secrets error = %v", err)
+	}
+}
+
 func TestLoadRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		override map[string]string
 		want     string
 	}{
-		"short secret":   {map[string]string{"SECRET_KEY": "short"}, "SECRET_KEY"},
-		"bad url":        {map[string]string{"PUBLIC_BASE_URL": ":::"}, "PUBLIC_BASE_URL"},
-		"relative url":   {map[string]string{"PUBLIC_BASE_URL": "/api"}, "PUBLIC_BASE_URL"},
-		"bad port":       {map[string]string{"PORT_RANGE_START": "30000", "PORT_RANGE_END": "20000"}, "PORT_RANGE"},
-		"bad port int":   {map[string]string{"PORT_RANGE_END": "not-a-number"}, "PORT_RANGE_END must be an integer"},
-		"bad trust px":   {map[string]string{"TRUST_PROXY": "maybe"}, "TRUST_PROXY"},
-		"bad app env":    {map[string]string{"APP_ENV": "staging"}, "APP_ENV"},
-		"missing db url": {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL"},
+		"short secret":       {map[string]string{"SECRET_KEY": "short"}, "SECRET_KEY"},
+		"secret placeholder": {map[string]string{"SECRET_KEY": "replace-with-at-least-32-random-bytes"}, "SECRET_KEY"},
+		"token placeholder":  {map[string]string{"ADMIN_BOOTSTRAP_TOKEN": "replace-with-one-time-token"}, "ADMIN_BOOTSTRAP_TOKEN"},
+		"bad url":            {map[string]string{"PUBLIC_BASE_URL": ":::"}, "PUBLIC_BASE_URL"},
+		"relative url":       {map[string]string{"PUBLIC_BASE_URL": "/api"}, "PUBLIC_BASE_URL"},
+		"bad port":           {map[string]string{"PORT_RANGE_START": "30000", "PORT_RANGE_END": "20000"}, "PORT_RANGE"},
+		"bad port int":       {map[string]string{"PORT_RANGE_END": "not-a-number"}, "PORT_RANGE_END must be an integer"},
+		"bad trust px":       {map[string]string{"TRUST_PROXY": "maybe"}, "TRUST_PROXY"},
+		"bad app env":        {map[string]string{"APP_ENV": "staging"}, "APP_ENV"},
+		"missing db url":     {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

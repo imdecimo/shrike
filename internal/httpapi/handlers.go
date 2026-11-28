@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -73,7 +74,36 @@ func sessionFrom(ctx context.Context) (SessionUser, bool) {
 	return v, ok
 }
 
-func clientIP(r *http.Request) string {
+// clientIP 返回请求的真实来源地址，供限流键与会话/审计记录使用。
+// 只有显式信任反向代理时才读 X-Forwarded-For，且只取最右侧的合法地址：
+// 那是边缘代理追加的一跳，左侧的值全部可由客户端伪造。X-Real-IP 与
+// True-Client-IP 在任何配置下都不采信，它们不由我们的 Caddy 写入。
+func (h *Handlers) clientIP(r *http.Request) string {
+	if h.cfg.TrustProxy {
+		if ip := rightmostForwardedIP(r.Header.Values("X-Forwarded-For")); ip != "" {
+			return ip
+		}
+	}
+	return remoteIP(r)
+}
+
+func rightmostForwardedIP(values []string) string {
+	for i := len(values) - 1; i >= 0; i-- {
+		parts := strings.Split(values[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			candidate := strings.TrimSpace(parts[j])
+			if candidate == "" {
+				continue
+			}
+			if ip := net.ParseIP(candidate); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	return ""
+}
+
+func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -97,7 +127,7 @@ func (h *Handlers) audit(r *http.Request, actor *int64, action, targetType, targ
 		TargetType:  pgtype.Text{String: targetType, Valid: targetType != ""},
 		TargetID:    pgtype.Text{String: targetID, Valid: targetID != ""},
 		Detail:      raw,
-		Ip:          clientIP(r),
+		Ip:          h.clientIP(r),
 	}); err != nil {
 		h.log.Error("audit log insert failed", "action", action, "error", err)
 	}

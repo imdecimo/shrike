@@ -41,7 +41,7 @@ func (h *Handlers) publicSignupAllowed(ctx context.Context) bool {
 
 func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 	// 注册是未认证入口，每次成功路径都要付一次 argon2 的代价，先按 IP 限流。
-	if !h.loginLimiter.Allow("register:ip:"+clientIP(r), rate.Limit(registerAttemptsPerMinute/60.0), registerAttemptsPerMinute) {
+	if !h.loginLimiter.Allow("register:ip:"+h.clientIP(r), rate.Limit(registerAttemptsPerMinute/60.0), registerAttemptsPerMinute) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "尝试过于频繁，请稍后再试")
 		return
 	}

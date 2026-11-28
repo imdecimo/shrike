@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -242,6 +244,98 @@ func TestSetupRejectsTakenUsername(t *testing.T) {
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("retry status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSetupWrongTokenAuditsWithoutTokenValue(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	rec := postJSON(t, h, "/api/setup", map[string]string{
+		"token": "do-not-log-me", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "invalid_token" {
+		t.Fatalf("wrong token: status = %d code = %s body = %s", rec.Code, errorCode(t, rec), rec.Body.String())
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM audit_logs WHERE action = 'platform.setup.failed'`,
+	).Scan(&count); err != nil {
+		t.Fatalf("audit count: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("platform.setup.failed audit rows = %d, want 1", count)
+	}
+	var (
+		ip     string
+		detail []byte
+	)
+	if err := pool.QueryRow(ctx,
+		`SELECT ip, detail FROM audit_logs WHERE action = 'platform.setup.failed'`,
+	).Scan(&ip, &detail); err != nil {
+		t.Fatalf("select audit row: %v", err)
+	}
+	if ip != "192.0.2.1" {
+		t.Fatalf("audit ip = %q, want 192.0.2.1", ip)
+	}
+	if strings.Contains(string(detail), "do-not-log-me") {
+		t.Fatalf("audit detail leaked the submitted token: %s", detail)
+	}
+}
+
+func TestSetupRateLimitKeysOnTrustedForwardedHop(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", TrustProxy: true, AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	// 客户端每次伪造不同的 X-Real-IP，但边缘追加的 X-Forwarded-For 最右跳不变：
+	// 限流桶必须按后者聚合，否则伪造头能重置每 IP 配额。
+	attempt := func(spoofedRealIP string) int {
+		body, _ := json.Marshal(map[string]string{
+			"token": "wrong", "username": "admin", "password": "a-long-password",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		req.Header.Set("X-Real-IP", spoofedRealIP)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := 0; i < 10; i++ {
+		if code := attempt("198.51.100." + strconv.Itoa(i+1)); code != http.StatusForbidden {
+			t.Fatalf("attempt %d status = %d, want 403", i+1, code)
+		}
+	}
+	if code := attempt("198.51.100.200"); code != http.StatusTooManyRequests {
+		t.Fatalf("11th attempt status = %d, want 429 (spoofed X-Real-IP must not reset the bucket)", code)
+	}
+
+	var distinct int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(DISTINCT ip) FROM audit_logs WHERE action = 'platform.setup.failed'`,
+	).Scan(&distinct); err != nil {
+		t.Fatalf("audit ip count: %v", err)
+	}
+	if distinct != 1 {
+		t.Fatalf("distinct audit IPs = %d, want 1 (only the trusted hop)", distinct)
+	}
+	var ip string
+	if err := pool.QueryRow(ctx,
+		`SELECT ip FROM audit_logs WHERE action = 'platform.setup.failed' LIMIT 1`,
+	).Scan(&ip); err != nil {
+		t.Fatalf("select audit ip: %v", err)
+	}
+	if ip != "203.0.113.9" {
+		t.Fatalf("audit ip = %q, want 203.0.113.9", ip)
 	}
 }
 

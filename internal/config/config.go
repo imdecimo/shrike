@@ -9,6 +9,15 @@ import (
 	"strings"
 )
 
+const (
+	// .env.example 里的占位符如果被原样带进部署，SECRET_KEY 会通过长度检查，
+	// 初始化令牌也会变成公开值：两者都必须被显式拒绝。
+	secretKeyPlaceholderPrefix    = "replace-with-"
+	bootstrapTokenPlaceholder     = "replace-with-one-time-token"
+	secretKeyPlaceholderHint      = `generate one with "openssl rand -base64 32"`
+	bootstrapTokenPlaceholderHint = `generate a one-time token with "openssl rand -hex 32"`
+)
+
 type Config struct {
 	AppEnv              string
 	HTTPAddr            string
@@ -46,6 +55,13 @@ func Load() (Config, error) {
 	}
 	if len(c.SecretKey) < 32 {
 		errs = append(errs, fmt.Errorf("SECRET_KEY must be at least 32 bytes"))
+	}
+	if strings.HasPrefix(string(c.SecretKey), secretKeyPlaceholderPrefix) {
+		errs = append(errs, fmt.Errorf("SECRET_KEY must not use the .env.example placeholder; %s", secretKeyPlaceholderHint))
+	}
+	if c.AdminBootstrapToken == bootstrapTokenPlaceholder {
+		errs = append(errs, fmt.Errorf("ADMIN_BOOTSTRAP_TOKEN must not use the .env.example placeholder %q; %s",
+			bootstrapTokenPlaceholder, bootstrapTokenPlaceholderHint))
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, fmt.Errorf("DATABASE_URL is required"))

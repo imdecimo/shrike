@@ -14,12 +14,19 @@ import (
 
 	"github.com/decimo/awd-arena/internal/config"
 	"github.com/decimo/awd-arena/internal/doctor"
+	"github.com/decimo/awd-arena/internal/healthcheck"
 	"github.com/decimo/awd-arena/internal/httpapi"
 	"github.com/decimo/awd-arena/internal/store"
 	"github.com/decimo/awd-arena/internal/store/db"
 )
 
 func main() {
+	// distroless 镜像没有 shell/curl，容器健康检查由二进制自身发起。
+	// 必须在 config.Load 之前处理：该子命令只需要 HTTP_ADDR。
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(runHealthcheck())
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		cfg, err := config.Load()
 		if err != nil {
@@ -87,6 +94,23 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+}
+
+func runHealthcheck() int {
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	u, err := healthcheck.URL(addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
+		return 1
+	}
+	if err := healthcheck.Run(context.Background(), u); err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func parseLevel(raw string) slog.Level {
