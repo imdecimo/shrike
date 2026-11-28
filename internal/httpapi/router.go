@@ -77,6 +77,9 @@ func New(deps Deps) http.Handler {
 			r.Delete("/events/{id}", h.requireAdmin(h.deleteEvent))
 			r.Post("/events/{id}/preflight", h.requireSession(h.runPreflight))
 			r.Post("/events/{id}/transition", h.requireSession(h.transitionEvent))
+			r.Get("/events/{id}/staff", h.requireSession(h.listEventStaff))
+			r.Post("/events/{id}/staff", h.requireAdmin(h.addEventStaff))
+			r.Delete("/events/{id}/staff/{userID}", h.requireAdmin(h.removeEventStaff))
 		})
 	})
 
