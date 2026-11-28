@@ -14,6 +14,7 @@ import (
 	"github.com/decimo/awd-arena/internal/config"
 	"github.com/decimo/awd-arena/internal/httpapi"
 	"github.com/decimo/awd-arena/internal/store"
+	"github.com/decimo/awd-arena/internal/store/db"
 )
 
 func main() {
@@ -37,7 +38,9 @@ func main() {
 	}
 	defer pool.Close()
 
-	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool})
+	queries := db.New(pool)
+
+	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool, Queries: queries})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,

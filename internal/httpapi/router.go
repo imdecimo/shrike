@@ -10,15 +10,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/awd-arena/internal/store/db"
 )
 
 type Deps struct {
-	Cfg    config.Config
-	Logger *slog.Logger
-	Pool   *pgxpool.Pool
+	Cfg     config.Config
+	Logger  *slog.Logger
+	Pool    *pgxpool.Pool
+	Queries *db.Queries
 }
 
 func New(deps Deps) http.Handler {
+	h := newHandlers(deps)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	if deps.Cfg.TrustProxy {
@@ -40,9 +43,15 @@ func New(deps Deps) http.Handler {
 	})
 
 	r.Route("/api", func(r chi.Router) {
+		r.Use(h.loadSession)
+		r.Use(h.checkOrigin)
+		r.Use(h.csrfProtect)
+
 		r.Get("/version", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"version": "m0"})
 		})
+
+		r.Get("/auth/me", h.requireSession(h.me))
 	})
 
 	return r
