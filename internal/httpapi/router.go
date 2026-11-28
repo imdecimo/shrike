@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/decimo/awd-arena/internal/config"
 	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/awd-arena/internal/webui"
 )
 
 type Deps struct {
@@ -18,6 +21,7 @@ type Deps struct {
 	Logger  *slog.Logger
 	Pool    *pgxpool.Pool
 	Queries *db.Queries
+	WebFS   fs.FS
 }
 
 func New(deps Deps) http.Handler {
@@ -65,6 +69,18 @@ func New(deps Deps) http.Handler {
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
 			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
 		})
+	})
+
+	webHandler := webui.Handler()
+	if deps.WebFS != nil {
+		webHandler = webui.New(deps.WebFS)
+	}
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+			return
+		}
+		webHandler.ServeHTTP(w, r)
 	})
 
 	return r
