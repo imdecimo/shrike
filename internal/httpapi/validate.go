@@ -1,11 +1,9 @@
 package httpapi
 
-import "regexp"
-
-var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{3,32}$`)
+import "github.com/decimo/shrike/internal/team"
 
 func validateUsername(username string) string {
-	if !usernamePattern.MatchString(username) {
+	if !team.ValidUsername(username) {
 		return "用户名需为 3–32 位字母、数字、下划线或短横线"
 	}
 	return ""

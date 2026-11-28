@@ -63,6 +63,13 @@ func New(deps Deps) http.Handler {
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/logout", h.requireSession(h.logout))
 
+		r.Post("/teams", h.requireSession(h.createTeam))
+		r.Post("/teams/join", h.requireSession(h.joinTeam))
+		r.Get("/teams/{id}", h.requireSession(h.getTeam))
+		r.Patch("/teams/{id}", h.requireSession(h.updateTeam))
+		r.Get("/teams/{id}/members", h.requireSession(h.listTeamMembers))
+		r.Delete("/teams/{id}/members/{userID}", h.requireSession(h.removeTeamMember))
+
 		r.Route("/admin", func(r chi.Router) {
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
@@ -80,6 +87,8 @@ func New(deps Deps) http.Handler {
 			r.Get("/events/{id}/staff", h.requireSession(h.listEventStaff))
 			r.Post("/events/{id}/staff", h.requireAdmin(h.addEventStaff))
 			r.Delete("/events/{id}/staff/{userID}", h.requireAdmin(h.removeEventStaff))
+			r.Get("/events/{id}/teams", h.requireSession(h.listEventTeams))
+			r.Patch("/events/{id}/teams/{teamID}", h.requireSession(h.updateTeamStatus))
 		})
 	})
 
