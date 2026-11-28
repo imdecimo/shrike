@@ -15,6 +15,7 @@ import { EventSettings } from './EventSettings'
 import { EventTabs } from './EventTabs'
 import { PreflightReport } from './PreflightReport'
 import { TargetsPanel } from './TargetsPanel'
+import { TeamsPanel } from './TeamsPanel'
 
 const statusMeta: Record<EventStatus, { label: string; variant: BadgeVariant }> = {
   draft: { label: '草稿', variant: 'muted' },
@@ -299,6 +300,7 @@ export function EventDetailPage() {
         targetsPanel={
           <TargetsPanel eventId={event.id} editable={event.status === 'draft'} />
         }
+        teamsPanel={<TeamsPanel eventId={event.id} status={event.status} />}
       />
     </section>
   )

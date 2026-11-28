@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Event, Target } from '@/lib/types'
+import type { Event, Target, Team } from '@/lib/types'
 import { EventDetailPage } from './EventDetailPage'
 
 afterEach(() => {
@@ -71,6 +71,21 @@ function sampleTarget(overrides: Partial<Target> = {}): Target {
     defense_points: null,
     enabled: true,
     order_index: 0,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function sampleTeam(overrides: Partial<Team> = {}): Team {
+  return {
+    id: 5,
+    event_id: 1,
+    name: 'Alpha',
+    affiliation: '计算机学院',
+    invite_code: 'invite-alpha',
+    status: 'pending',
+    member_count: 3,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -343,6 +358,27 @@ describe('EventDetailPage', () => {
     expect(await screen.findByText('nginx:1.27')).toBeInTheDocument()
     expect(screen.getByText('web/check.sh')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '添加靶机' })).toBeInTheDocument()
+  })
+
+  it('mounts the teams panel on the teams tab', async () => {
+    stubFetch((url, init) => {
+      if (url === '/api/admin/events/1' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(sampleEvent({ status: 'registration' }))
+      }
+      if (url === '/api/admin/events/1/teams' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ teams: [sampleTeam()] })
+      }
+      return undefined
+    })
+
+    renderDetailPage()
+
+    fireEvent.click(await screen.findByRole('tab', { name: '队伍' }))
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText('invite-alpha')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '通过' })).toBeInTheDocument()
+    expect(screen.getByLabelText('导入队伍 CSV')).toBeInTheDocument()
   })
 
   it('explains a missing event', async () => {
