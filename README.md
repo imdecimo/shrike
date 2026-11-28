@@ -41,8 +41,8 @@ M1 打通了赛事从创建到 `ready` 的后端闭环（管理端界面在 2B�
 
 ### 功能
 
-- 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 按动作推进，非法动作返回 409；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
-- 预检：逐项检查 `public_host`、启用的靶机及其配置、已批准队伍；未通过时返回 400 与 `checks`，赛事状态保持不变。
+- 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 的未知动作返回 400 `invalid_action`，当前状态不允许的已知动作返回 409 `invalid_transition`；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
+- 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
 - 赛事 staff：`admin`（可管理赛事）与 `referee`（只读）；平台管理员始终可管理。赛事级接口先鉴权、再判断赛事是否存在。
 - 队伍：创建、邀请码加入、成员管理；组织者可审批/驳回待审核队伍；同一用户在赛事内只能属于一支队伍。
 - CSV 导入：整批事务导入，成功后一次性返回账号凭据。
@@ -77,11 +77,11 @@ curl -s -X POST "$BASE/api/admin/events/1/teams/import" \
   -H 'Content-Type: text/csv' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
   --data-binary @roster.csv -o credentials.csv
 
-# 4. 预检（只读；失败会逐项列出 checks）
+# 4. 预检（只读，始终 200；ok=false 时逐项看 checks）
 curl -s -X POST "$BASE/api/admin/events/1/preflight" \
   -H "X-CSRF-Token: $CSRF" -b "$COOKIE"
 
-# 5. 状态推进：draft → preflight → ready
+# 5. 状态推进：transition 会重新预检，失败返回 400 preflight_failed + checks
 curl -s -X POST "$BASE/api/admin/events/1/transition" \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
   -d '{"action":"preflight"}'
@@ -101,14 +101,14 @@ Red Team,EE,dave,
 ```
 
 - 表头固定为 `team_name,affiliation,captain_username,member_usernames`；成员用 `;` 分隔，可为空。
-- 单批最多 500 行、200 个不重复账号：每个新账号都要做一次 argon2id 哈希，200 个账号能在 30 秒请求期限内完成；超限返回 400 `too_many_accounts`。
+- 单批最多 500 行、200 个不重复账号：每个新账号都要做一次 argon2id 哈希，200 个账号能在 30 秒请求期限内完成。超过 500 行返回 400 `invalid_csv`（字段 `rows`）；行数合法时，超过 200 个账号返回 400 `too_many_accounts`。
 - 队名在赛事内唯一；同一用户名不能出现在多支队伍；成员数（含队长）不得超过 `rules.max_team_size`。
 - 任一行校验失败整批回滚（400 `invalid_csv`，带行号与字段），不会留下半套名单。
 - 成功返回 201 与附件 `credentials.csv`，列为 `username,password,team`：本次新建的账号带随机密码，已存在的账号密码列为空（平台不知道其原密码）。密码只在此响应出现一次，不落明文、不写审计。导入的队伍直接为 `approved`。
 
 ### 相关配置
 
-- `PUBLIC_HOST`：靶机对外访问的主机名（不带协议），预检要求非空。本地 `.env.example` 中留空；生产 `deploy/docker-compose.yml` 使用 `PUBLIC_HOST: ${PUBLIC_HOST:-${PUBLIC_DOMAIN}}`，未单独设置时取 `PUBLIC_DOMAIN`。
+- `PUBLIC_HOST`：靶机对外访问的主机名（不带协议），预检要求非空。本地 `.env.example` 中留空；生产 `deploy/docker-compose.yml` 使用 `PUBLIC_HOST: ${PUBLIC_HOST:-${PUBLIC_DOMAIN:-localhost}}`，未单独设置时依次回退到 `PUBLIC_DOMAIN`、`localhost`（与 Caddy 一致）。
 - `CHECKER_DIR`：Checker 脚本根目录，默认 `./checkers`，Compose 中只读挂载为 `/checkers`。`checker_path` 必须是相对它的路径，绝对路径、`..` 越界、指向目录或不可执行文件都会被拒绝。
 
 ### 已知边界

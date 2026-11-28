@@ -52,8 +52,16 @@ func TestM1EventFlow(t *testing.T) {
 	if created.Status != "draft" {
 		t.Fatalf("created status = %q, want draft", created.Status)
 	}
-	if rules := decodeRules(t, created.Rules); rules["max_team_size"] != float64(4) {
+	rules := decodeRules(t, created.Rules)
+	if rules["max_team_size"] != float64(4) {
 		t.Fatalf("max_team_size = %v, want 4", rules["max_team_size"])
+	}
+	// A partial rules patch keeps the rest of the defaults.
+	if rules["defense_points"] != float64(30) {
+		t.Fatalf("defense_points = %v, want default 30", rules["defense_points"])
+	}
+	if rules["attack_mode"] != "fixed" {
+		t.Fatalf("attack_mode = %v, want default fixed", rules["attack_mode"])
 	}
 	path := eventPath(created.ID)
 
@@ -112,15 +120,25 @@ func TestM1EventFlow(t *testing.T) {
 		t.Fatalf("credential header = %q", got)
 	}
 	usernames := map[string]bool{}
+	teamsByUser := map[string]string{}
 	for _, row := range records[1:] {
 		if len(row) != 3 || row[0] == "" || row[1] == "" || row[2] == "" {
 			t.Fatalf("credential row = %v, want username,password,team", row)
 		}
 		usernames[row[0]] = true
+		teamsByUser[row[0]] = row[2]
 	}
 	for _, want := range []string{"alice", "bob", "carol", "dave"} {
 		if !usernames[want] {
 			t.Fatalf("credentials missing %q: %v", want, usernames)
+		}
+	}
+	for user, team := range map[string]string{
+		"alice": "Blue Team", "bob": "Blue Team",
+		"carol": "Red Team", "dave": "Red Team",
+	} {
+		if got := teamsByUser[user]; got != team {
+			t.Fatalf("credential team for %s = %q, want %q (teams = %v)", user, got, team, teamsByUser)
 		}
 	}
 	if approved, err := q.CountApprovedTeamsByEvent(ctx, created.ID); err != nil {
@@ -202,8 +220,10 @@ func TestM1EventFlow(t *testing.T) {
 		if err := rows.Scan(&action, &eventID, &actor); err != nil {
 			t.Fatalf("scan audit: %v", err)
 		}
-		if eventID == nil || *eventID != created.ID {
-			t.Fatalf("audit %s event_id = %v, want %d", action, eventID, created.ID)
+		// The WHERE clause already restricts rows to this event, so a scanned
+		// event_id proves the audit association without a separate NULL check.
+		if *eventID != created.ID {
+			t.Fatalf("audit %s event_id = %d, want %d", action, *eventID, created.ID)
 		}
 		if actor == nil || *actor != adminID {
 			t.Fatalf("audit %s actor = %v, want %d", action, actor, adminID)
