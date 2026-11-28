@@ -1,6 +1,7 @@
 package target
 
 import (
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -167,6 +168,7 @@ func TestValidateRejectsInvalidTargets(t *testing.T) {
 		{"attack points too high", func(in *Input) { in.AttackPoints = 1001 }, "attack_points"},
 		{"defense points too high", func(in *Input) { v := 1001; in.DefensePoints = &v }, "defense_points"},
 		{"negative order", func(in *Input) { in.OrderIndex = -1 }, "order_index"},
+		{"order overflow", func(in *Input) { in.OrderIndex = math.MaxInt32 + 1 }, "order_index"},
 	}
 
 	for _, tc := range tests {

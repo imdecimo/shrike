@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -514,5 +515,70 @@ func TestTargetCreateBuiltinHTTP(t *testing.T) {
 	}
 	if stored["url"] != config["url"] || stored["timeout_ms"].(float64) != 1500 {
 		t.Fatalf("checker_config = %+v", stored)
+	}
+}
+
+func TestTargetUpdateValidationDoesNotMutateRow(t *testing.T) {
+	pool, q, h, _ := newTargetTestServer(t)
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	ev := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{"name": "Atomic"})
+	web := mustCreateTarget(t, h, ev.ID, rootToken, rootCSRF, scriptTargetBody("web"))
+
+	before, err := q.GetTarget(context.Background(), web.ID)
+	if err != nil {
+		t.Fatalf("GetTarget before: %v", err)
+	}
+	tests := []struct {
+		name  string
+		body  map[string]any
+		field string
+	}{
+		{
+			name:  "memory too low",
+			body:  map[string]any{"name": "renamed", "memory_mb": 8},
+			field: "memory_mb",
+		},
+		{
+			name:  "order index overflow",
+			body:  map[string]any{"order_index": math.MaxInt32 + 1},
+			field: "order_index",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doSessionRequest(t, h, http.MethodPatch, targetPath(ev.ID, web.ID), tc.body, rootToken, rootCSRF)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body = %s, want 400", rec.Code, rec.Body.String())
+			}
+			if code := errorCode(t, rec); code != "invalid_target" {
+				t.Fatalf("code = %q, want invalid_target", code)
+			}
+			var out struct {
+				Fields []target.FieldError `json:"fields"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode fields: %v body = %s", err, rec.Body.String())
+			}
+			found := false
+			for _, f := range out.Fields {
+				if f.Field == tc.field {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("fields = %+v, want %s", out.Fields, tc.field)
+			}
+
+			after, err := q.GetTarget(context.Background(), web.ID)
+			if err != nil {
+				t.Fatalf("GetTarget after: %v", err)
+			}
+			if after.Name != before.Name || after.MemoryMb != before.MemoryMb || after.OrderIndex != before.OrderIndex {
+				t.Fatalf("row mutated by rejected update: before=%+v after=%+v", before, after)
+			}
+			if after.OrderIndex < 0 {
+				t.Fatalf("stored order_index = %d, must stay non-negative", after.OrderIndex)
+			}
+		})
 	}
 }

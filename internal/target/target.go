@@ -22,6 +22,7 @@ const (
 	attackPointsMax   = 1000
 	cpuLimitMin       = 0.1
 	cpuLimitMax       = 8.0
+	orderIndexMax     = math.MaxInt32
 	memoryMBMin       = 64
 	memoryMBMax       = 8192
 	pidsLimitMin      = 16
@@ -196,8 +197,8 @@ func Validate(in Input, checkerDir string) []FieldError {
 	if in.DefensePoints != nil && (*in.DefensePoints < 0 || *in.DefensePoints > defensePointsMax) {
 		add("defense_points", fmt.Sprintf("防御分需在 0–%d 之间", defensePointsMax))
 	}
-	if in.OrderIndex < 0 {
-		add("order_index", "排序值不能为负数")
+	if in.OrderIndex < 0 || in.OrderIndex > orderIndexMax {
+		add("order_index", fmt.Sprintf("排序值需在 0–%d 之间", orderIndexMax))
 	}
 	return errs
 }
