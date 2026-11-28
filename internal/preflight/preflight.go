@@ -49,10 +49,18 @@ func (r Runner) Run(ctx context.Context, eventID int64) ([]Check, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(targets) == 0 {
-		checks = append(checks, Check{Name: "targets", OK: false, Message: "至少需要一个靶机"})
+	enabledCount, err := r.Queries.CountTargetsByEventEnabled(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if enabledCount == 0 {
+		checks = append(checks, Check{Name: "targets", OK: false, Message: "至少需要一个启用的靶机"})
 	} else {
-		checks = append(checks, Check{Name: "targets", OK: true, Message: fmt.Sprintf("%d 个靶机", len(targets))})
+		checks = append(checks, Check{
+			Name:    "targets",
+			OK:      true,
+			Message: fmt.Sprintf("%d/%d 个靶机已启用", enabledCount, len(targets)),
+		})
 	}
 	for _, t := range targets {
 		if !t.Enabled {

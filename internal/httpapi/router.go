@@ -90,6 +90,10 @@ func New(deps Deps) http.Handler {
 			r.Get("/events/{id}/teams", h.requireSession(h.listEventTeams))
 			r.Post("/events/{id}/teams/import", h.requireSession(h.importTeams))
 			r.Patch("/events/{id}/teams/{teamID}", h.requireSession(h.updateTeamStatus))
+			r.Get("/events/{id}/targets", h.requireSession(h.listTargets))
+			r.Post("/events/{id}/targets", h.requireSession(h.createTarget))
+			r.Patch("/events/{id}/targets/{targetID}", h.requireSession(h.updateTarget))
+			r.Delete("/events/{id}/targets/{targetID}", h.requireSession(h.deleteTarget))
 		})
 	})
 

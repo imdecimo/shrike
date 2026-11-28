@@ -62,8 +62,12 @@ func newHandlers(deps Deps) *Handlers {
 	if pf.CheckerDir == "" {
 		pf.CheckerDir = deps.Cfg.CheckerDir
 	}
+	cfg := deps.Cfg
+	if cfg.CheckerDir == "" {
+		cfg.CheckerDir = pf.CheckerDir
+	}
 	return &Handlers{
-		cfg: deps.Cfg, log: logger, pool: deps.Pool, q: deps.Queries,
+		cfg: cfg, log: logger, pool: deps.Pool, q: deps.Queries,
 		preflight:    pf,
 		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),

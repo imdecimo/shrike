@@ -211,3 +211,69 @@ func TestAllOK(t *testing.T) {
 		t.Fatal("AllOK(with false) must be false")
 	}
 }
+
+func TestRunFailsWithOnlyDisabledTargets(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	eventID := newPreflightEvent(t, pool, "Only Disabled")
+	insertPreflightTarget(t, pool, eventID, "off", false)
+	insertPreflightTeam(t, pool, eventID, "team1", "invite-1", "approved")
+
+	runner := Runner{Queries: q, PublicHost: "ctf.example.com",
+		ValidateTarget: func(db.Target) []FieldError { return nil }}
+	checks, err := runner.Run(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := findCheck(t, checks, "targets")
+	if got.OK {
+		t.Fatalf("targets check = %+v, want failure with zero enabled targets", got)
+	}
+	if !strings.Contains(got.Message, "启用") {
+		t.Fatalf("targets message = %q, want it to mention enabled targets", got.Message)
+	}
+}
+
+func TestRunValidatesOnlyEnabledTargets(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	eventID := newPreflightEvent(t, pool, "Enabled Only")
+	insertPreflightTarget(t, pool, eventID, "good", true)
+	insertPreflightTarget(t, pool, eventID, "bad", true)
+	insertPreflightTarget(t, pool, eventID, "off", false)
+	insertPreflightTeam(t, pool, eventID, "team1", "invite-1", "approved")
+
+	runner := Runner{
+		Queries: q, PublicHost: "ctf.example.com",
+		ValidateTarget: func(row db.Target) []FieldError {
+			if row.Name == "off" {
+				t.Errorf("disabled target %q must not be validated", row.Name)
+			}
+			if row.Name == "bad" {
+				return []FieldError{{Field: "image", Message: "镜像不能为空"}}
+			}
+			return nil
+		},
+	}
+	checks, err := runner.Run(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := findCheck(t, checks, "targets"); !got.OK {
+		t.Fatalf("targets check = %+v, want ok with two enabled targets", got)
+	}
+	if got := findCheck(t, checks, "target:good"); !got.OK {
+		t.Fatalf("target:good check = %+v, want ok", got)
+	}
+	if got := findCheck(t, checks, "target:bad"); got.OK || !strings.Contains(got.Message, "image") {
+		t.Fatalf("target:bad check = %+v, want field error", got)
+	}
+	for _, c := range checks {
+		if c.Name == "target:off" {
+			t.Fatalf("disabled target must not be validated, got %+v", checks)
+		}
+	}
+	if AllOK(checks) {
+		t.Fatalf("preflight with an invalid enabled target must fail, got %+v", checks)
+	}
+}

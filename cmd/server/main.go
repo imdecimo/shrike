@@ -19,6 +19,7 @@ import (
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/target"
 )
 
 func main() {
@@ -80,8 +81,9 @@ func main() {
 			Queries:    queries,
 			CheckerDir: cfg.CheckerDir,
 			PublicHost: cfg.PublicHost,
-			// Task 7 replaces this nil with target.ValidateDB.
-			ValidateTarget: nil,
+			ValidateTarget: func(row db.Target) []preflight.FieldError {
+				return targetPreflightErrors(target.ValidateDB(row, cfg.CheckerDir))
+			},
 		},
 	})
 	srv := &http.Server{
@@ -137,4 +139,14 @@ func parseLevel(raw string) slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// targetPreflightErrors adapts target validation errors to the preflight
+// runner interface, which owns its own FieldError type.
+func targetPreflightErrors(errs []target.FieldError) []preflight.FieldError {
+	out := make([]preflight.FieldError, 0, len(errs))
+	for _, e := range errs {
+		out = append(out, preflight.FieldError{Field: e.Field, Message: e.Message})
+	}
+	return out
 }
