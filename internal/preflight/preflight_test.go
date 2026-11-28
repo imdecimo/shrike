@@ -274,6 +274,55 @@ func TestRunFailsWithOnlyDisabledTargets(t *testing.T) {
 	}
 }
 
+type stubProbe struct {
+	checks []Check
+}
+
+func (s stubProbe) CheckTarget(context.Context, db.Target) []Check { return s.checks }
+
+func TestRunnerIncludesProbeChecks(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	var eventID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO events (name, screen_token) VALUES ('probe', 'tok') RETURNING id`).Scan(&eventID); err != nil {
+		t.Fatalf("insert event: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO targets (event_id, name, image, internal_port) VALUES ($1,'web','nginx:latest',80)`,
+		eventID); err != nil {
+		t.Fatalf("insert target: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO teams (event_id, name, invite_code, status) VALUES ($1,'Blue','inv','approved')`,
+		eventID); err != nil {
+		t.Fatalf("insert team: %v", err)
+	}
+	runner := Runner{
+		Queries: q, PublicHost: "127.0.0.1",
+		ValidateTarget: func(db.Target) []FieldError { return nil },
+		Probe: stubProbe{checks: []Check{
+			{Name: "target:web:image", OK: true, Message: "sha256:fake"},
+			{Name: "target:web:check", OK: false, Message: "down"},
+		}},
+	}
+	checks, err := runner.Run(ctx, eventID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if AllOK(checks) {
+		t.Fatalf("report should fail because probe check is down: %+v", checks)
+	}
+	seen := map[string]bool{}
+	for _, c := range checks {
+		seen[c.Name] = true
+	}
+	if !seen["target:web:image"] || !seen["target:web:check"] {
+		t.Fatalf("probe checks missing: %v", seen)
+	}
+}
+
 func TestRunValidatesOnlyEnabledTargets(t *testing.T) {
 	pool := storetest.NewDB(t)
 	q := db.New(pool)
