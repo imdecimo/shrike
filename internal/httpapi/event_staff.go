@@ -43,10 +43,12 @@ func (h *Handlers) listEventStaff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireEventExists(w, r, id) {
+	// Authorize before revealing whether the event exists: staff of a real event
+	// pass, everyone else gets 403 even when the id is bogus.
+	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
-	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
+	if !h.requireEventExists(w, r, id) {
 		return
 	}
 	rows, err := h.q.ListEventStaff(r.Context(), id)
@@ -130,12 +132,12 @@ func (h *Handlers) removeEventStaff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.requireEventExists(w, r, id) {
+		return
+	}
 	userID, err := strconv.ParseInt(chi.URLParam(r, "userID"), 10, 64)
 	if err != nil || userID <= 0 {
 		writeError(w, http.StatusBadRequest, "bad_user_id", "用户 ID 不合法")
-		return
-	}
-	if !h.requireEventExists(w, r, id) {
 		return
 	}
 	role, err := h.q.GetEventStaffRole(r.Context(), db.GetEventStaffRoleParams{EventID: id, UserID: userID})

@@ -233,3 +233,50 @@ func TestEventStaffManagement(t *testing.T) {
 		t.Fatalf("event.staff_removed audits = %d, want 1", removeAudits)
 	}
 }
+
+func TestEventStaffMissingEventOrder(t *testing.T) {
+	pool, q, h := newEventTestServer(t)
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	outsiderToken, _, _ := newTestUserSession(t, pool, q, "outsider", "user")
+
+	missingEvent := int64(999999)
+
+	// Authorization comes first: a non-staff caller cannot use staff endpoints to
+	// tell an existing event from a missing one.
+	rec := doSessionRequest(t, h, http.MethodGet, eventStaffPath(missingEvent), nil, outsiderToken, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("outsider list staff of missing event status = %d, want 403", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "forbidden" {
+		t.Fatalf("outsider list staff of missing event code = %q, want forbidden", code)
+	}
+
+	// Platform admins pass RBAC and only then learn the event is missing.
+	rec = doSessionRequest(t, h, http.MethodGet, eventStaffPath(missingEvent), nil, rootToken, "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("root list staff of missing event status = %d, want 404", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "event_not_found" {
+		t.Fatalf("root list staff of missing event code = %q, want event_not_found", code)
+	}
+
+	// DELETE resolves the event before the URL user id, so a malformed id on a
+	// missing event is still event_not_found.
+	rec = doSessionRequest(t, h, http.MethodDelete, eventStaffPath(missingEvent)+"/not-a-number", nil, rootToken, rootCSRF)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("delete malformed staff id on missing event status = %d, want 404", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "event_not_found" {
+		t.Fatalf("delete malformed staff id on missing event code = %q, want event_not_found", code)
+	}
+
+	// On a real event the user id is validated normally.
+	ev := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{"name": "Ordered"})
+	rec = doSessionRequest(t, h, http.MethodDelete, eventStaffPath(ev.ID)+"/not-a-number", nil, rootToken, rootCSRF)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("delete malformed staff id status = %d, want 400", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "bad_user_id" {
+		t.Fatalf("delete malformed staff id code = %q, want bad_user_id", code)
+	}
+}
