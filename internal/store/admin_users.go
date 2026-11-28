@@ -18,7 +18,7 @@ func SetUserDisabledSafe(ctx context.Context, pool *pgxpool.Pool, id int64, disa
 	if err != nil {
 		return db.User{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, platformAdminLockKey); err != nil {
 		return db.User{}, err

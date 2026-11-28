@@ -23,16 +23,16 @@ func Run(ctx context.Context, cfg config.Config, out io.Writer) int {
 	for _, c := range checks {
 		if c.Err != nil {
 			failed++
-			fmt.Fprintf(out, "[FAIL] %s: %v\n", c.Name, c.Err)
+			_, _ = fmt.Fprintf(out, "[FAIL] %s: %v\n", c.Name, c.Err)
 			continue
 		}
-		fmt.Fprintf(out, "[ OK ] %s\n", c.Name)
+		_, _ = fmt.Fprintf(out, "[ OK ] %s\n", c.Name)
 	}
 	if failed > 0 {
-		fmt.Fprintf(out, "\n%d 项检查失败\n", failed)
+		_, _ = fmt.Fprintf(out, "\n%d 项检查失败\n", failed)
 		return 1
 	}
-	fmt.Fprintln(out, "\n全部检查通过")
+	_, _ = fmt.Fprintln(out, "\n全部检查通过")
 	return 0
 }
 

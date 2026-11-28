@@ -20,7 +20,7 @@ func CreateFirstAdmin(ctx context.Context, pool *pgxpool.Pool, username, passwor
 	if err != nil {
 		return db.User{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	// 事务级 advisory lock：让并发初始化串行执行，后到的事务能看到前者已提交的管理员并放弃。
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, platformAdminLockKey); err != nil {
