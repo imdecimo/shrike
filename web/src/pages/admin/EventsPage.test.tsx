@@ -57,6 +57,25 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+type Handler = (url: string, init?: RequestInit) => Response | undefined
+
+function meResponse(role: 'platform_admin' | 'user') {
+  return jsonResponse({
+    user: { id: role === 'platform_admin' ? 1 : 9, username: 'user', role },
+    csrf_token: 'csrf-token',
+  })
+}
+
+function stubFetch(handler: Handler, role: 'platform_admin' | 'user' = 'platform_admin') {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/auth/me') return handler(url, init) ?? meResponse(role)
+    return handler(url, init) ?? new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 function renderEventsPage() {
   function DetailStub() {
     const { eventId } = detailRoute.useParams()
@@ -92,16 +111,20 @@ function renderEventsPage() {
 
 describe('EventsPage', () => {
   it('lists events with status, registration mode and a detail link', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        jsonResponse({
-          events: [
-            sampleEvent(),
-            sampleEvent({ id: 2, name: '夏季赛', status: 'running', registration_mode: 'closed' }),
-          ],
-        }),
-      ),
+    stubFetch((url) =>
+      url === '/api/admin/events'
+        ? jsonResponse({
+            events: [
+              sampleEvent(),
+              sampleEvent({
+                id: 2,
+                name: '夏季赛',
+                status: 'running',
+                registration_mode: 'closed',
+              }),
+            ],
+          })
+        : undefined,
     )
 
     renderEventsPage()
@@ -119,22 +142,21 @@ describe('EventsPage', () => {
   })
 
   it('shows an empty state when there are no events', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ events: [] })))
+    stubFetch((url) =>
+      url === '/api/admin/events' ? jsonResponse({ events: [] }) : undefined,
+    )
 
     renderEventsPage()
 
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '新建赛事' })).toBeInTheDocument()
   })
 
   it('explains a 403 response', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        jsonResponse(
-          { error: { code: 'forbidden', message: '需要平台管理员权限' } },
-          403,
-        ),
-      ),
+    stubFetch((url) =>
+      url === '/api/admin/events'
+        ? jsonResponse({ error: { code: 'forbidden', message: '需要平台管理员权限' } }, 403)
+        : undefined,
     )
 
     renderEventsPage()
@@ -145,8 +167,7 @@ describe('EventsPage', () => {
   })
 
   it('shows backend field errors when creation is rejected', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
+    stubFetch((url, init) => {
       if (url === '/api/admin/events' && (init?.method ?? 'GET') === 'POST') {
         return jsonResponse(
           {
@@ -156,14 +177,14 @@ describe('EventsPage', () => {
           400,
         )
       }
-      return jsonResponse({ events: [] })
+      if (url === '/api/admin/events') return jsonResponse({ events: [] })
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
 
     renderEventsPage()
 
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新建赛事' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新建赛事' }))
     fireEvent.change(screen.getByLabelText('赛事名称'), { target: { value: 'x' } })
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 
@@ -173,28 +194,27 @@ describe('EventsPage', () => {
 
   it('creates an event, refetches the list and opens the detail page', async () => {
     const created = sampleEvent({ id: 7, name: '新建赛' })
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
+    const fetchMock = stubFetch((url, init) => {
       if (url === '/api/admin/events' && (init?.method ?? 'GET') === 'POST') {
         return jsonResponse(created, 201)
       }
       if (url === '/api/admin/events') {
         return jsonResponse({ events: [] })
       }
-      return new Response('not found', { status: 404 })
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
 
     renderEventsPage()
 
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新建赛事' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新建赛事' }))
     fireEvent.change(screen.getByLabelText('赛事名称'), { target: { value: '新建赛' } })
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 
     expect(await screen.findByText('赛事详情 7')).toBeInTheDocument()
 
-    const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    const calls = fetchMock.mock.calls
+    const postCall = calls.find(([, init]) => init?.method === 'POST')
     expect(postCall).toBeTruthy()
     const body = JSON.parse(String(postCall?.[1]?.body)) as Record<string, unknown>
     expect(body).toMatchObject({
@@ -208,7 +228,29 @@ describe('EventsPage', () => {
       public_scoreboard: true,
     })
 
-    const listCalls = fetchMock.mock.calls.filter(([, init]) => !init?.method)
+    const listCalls = calls.filter(
+      ([input, init]) => String(input) === '/api/admin/events' && !init?.method,
+    )
     await waitFor(() => expect(listCalls.length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('hides event creation for a non-platform admin and explains the read-only list', async () => {
+    stubFetch(
+      (url) =>
+        url === '/api/admin/events' ? jsonResponse({ events: [sampleEvent()] }) : undefined,
+      'user',
+    )
+
+    renderEventsPage()
+
+    expect(await screen.findByText('春季联赛')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/只有平台管理员可以新建或删除赛事/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建赛事' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: '查看' })[0]).toHaveAttribute(
+      'href',
+      '/admin/events/1',
+    )
   })
 })

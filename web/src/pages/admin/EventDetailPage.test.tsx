@@ -101,12 +101,34 @@ function jsonResponse(body: unknown, status = 200) {
 
 type Handler = (url: string, init?: RequestInit) => Response | undefined
 
+const platformAdminMe = {
+  user: { id: 1, username: 'root', role: 'platform_admin' },
+  csrf_token: 'csrf-token',
+}
+
 function stubFetch(handler: Handler) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    return handler(String(input), init) ?? new Response('not found', { status: 404 })
+    const url = String(input)
+    const handled = handler(url, init)
+    if (handled) return handled
+    // 默认登录身份为平台管理员；角色相关用例在 handler 中覆写 /auth/me 与 /staff。
+    if (url === '/api/auth/me') return jsonResponse(platformAdminMe)
+    if (url === '/api/admin/events/1/staff') return jsonResponse({ staff: [] })
+    return new Response('not found', { status: 404 })
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
+}
+
+function eventAdminMe() {
+  return {
+    user: { id: 9, username: 'judge', role: 'user' },
+    csrf_token: 'csrf-token',
+  }
+}
+
+function staffResponse(role: 'admin' | 'referee') {
+  return jsonResponse({ staff: [{ user_id: 9, username: 'judge', role }] })
 }
 
 function renderDetailPage() {
@@ -165,7 +187,7 @@ describe('EventDetailPage', () => {
     expect(screen.getByRole('button', { name: '归档' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '开始比赛' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '删除赛事' })).toBeInTheDocument()
-    expect(screen.getByLabelText('赛事名称')).toHaveValue('春季联赛')
+    expect(await screen.findByLabelText('赛事名称')).toHaveValue('春季联赛')
   })
 
   it('locks settings and hides delete for a running event', async () => {
@@ -256,7 +278,7 @@ describe('EventDetailPage', () => {
     renderDetailPage()
 
     await screen.findByRole('heading', { name: '春季联赛' })
-    fireEvent.change(screen.getByLabelText('赛事名称'), {
+    fireEvent.change(await screen.findByLabelText('赛事名称'), {
       target: { value: '春季联赛改' },
     })
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
@@ -305,6 +327,83 @@ describe('EventDetailPage', () => {
 
     expect(calledWith(fetchMock, '/api/admin/events/1', 'DELETE')).toBeUndefined()
     expect(screen.getByRole('heading', { name: '春季联赛' })).toBeInTheDocument()
+  })
+
+  it('hides every write control for a referee', async () => {
+    stubFetch((url, init) => {
+      if (url === '/api/auth/me') return jsonResponse(eventAdminMe())
+      if (url === '/api/admin/events/1/staff') return staffResponse('referee')
+      if (url === '/api/admin/events/1' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(sampleEvent())
+      }
+      if (url === '/api/admin/events/1/targets' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ targets: [sampleTarget()] })
+      }
+      if (url === '/api/admin/events/1/teams' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ teams: [sampleTeam()] })
+      }
+      return undefined
+    })
+
+    renderDetailPage()
+
+    expect(
+      await screen.findByText(/当前为只读视图：裁判可以查看赛事设置/),
+    ).toBeInTheDocument()
+    expect(await screen.findByText(/裁判无法修改赛事设置/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '运行预检' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '运行预检并进入预检态' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '开放报名' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '归档' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除赛事' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('赛事名称')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: '靶机' }))
+    expect(await screen.findByText('nginx:1.27')).toBeInTheDocument()
+    expect(screen.getByText(/裁判无法新增、编辑或删除靶机/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '添加靶机' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: '队伍' }))
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText(/裁判可以查看队伍名单/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('导入队伍 CSV')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument()
+  })
+
+  it('lets an event admin manage lifecycle and settings but not delete', async () => {
+    stubFetch((url, init) => {
+      if (url === '/api/auth/me') return jsonResponse(eventAdminMe())
+      if (url === '/api/admin/events/1/staff') return staffResponse('admin')
+      if (url === '/api/admin/events/1' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(sampleEvent())
+      }
+      return undefined
+    })
+
+    renderDetailPage()
+
+    expect(await screen.findByRole('button', { name: '运行预检' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '运行预检并进入预检态' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开放报名' })).toBeInTheDocument()
+    expect(await screen.findByLabelText('赛事名称')).toHaveValue('春季联赛')
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除赛事' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/当前为只读视图/)).not.toBeInTheDocument()
+  })
+
+  it('shows delete for a platform admin without loading the staff list', async () => {
+    const fetchMock = stubFetch((url) =>
+      url === '/api/admin/events/1'
+        ? jsonResponse(sampleEvent({ status: 'archived' }))
+        : undefined,
+    )
+
+    renderDetailPage()
+
+    expect(await screen.findByRole('button', { name: '删除赛事' })).toBeInTheDocument()
+    expect(calledWith(fetchMock, '/api/admin/events/1/staff', 'GET')).toBeUndefined()
   })
 
   it('drops the previous preflight report when the event changes', async () => {

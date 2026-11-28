@@ -28,8 +28,10 @@ const importFieldLabels: Record<string, string> = {
 
 type ImportState =
   | { eventId: number; kind: 'idle' }
-  | { eventId: number; kind: 'success'; message: string }
+  | { eventId: number; kind: 'success'; message: string; downloadFailed?: boolean }
   | { eventId: number; kind: 'error'; message: string; fields?: FieldError[] }
+
+const downloadFailedMessage = '队伍已导入，但凭据文件下载失败，请点击重新下载。'
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message
@@ -47,18 +49,30 @@ function fieldLine(field: FieldError): string {
 type TeamsPanelProps = {
   eventId: number
   status: EventStatus
+  canManage?: boolean
+  readOnlyNotice?: string
 }
 
-export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
+export function TeamsPanel({
+  eventId,
+  status,
+  canManage = true,
+  readOnlyNotice,
+}: TeamsPanelProps) {
   const queryClient = useQueryClient()
   const [importState, setImportState] = useState<ImportState>({ eventId, kind: 'idle' })
+  const [pendingCredentials, setPendingCredentials] = useState<{
+    eventId: number
+    text: string
+  } | null>(null)
   const [statusError, setStatusError] = useState<{ eventId: number; message: string }>({
     eventId,
     message: '',
   })
-  const canImport = status === 'draft' || status === 'registration'
-  const canApprove = status === 'registration'
+  const canImport = canManage && (status === 'draft' || status === 'registration')
+  const canApprove = canManage && status === 'registration'
   const notice = importState.eventId === eventId ? importState : { eventId, kind: 'idle' as const }
+  const storedCredentials = pendingCredentials?.eventId === eventId ? pendingCredentials : null
   const approveError = statusError.eventId === eventId ? statusError.message : ''
 
   const teamsQuery = useQuery({
@@ -91,15 +105,11 @@ export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
     const file = input.files?.[0]
     if (!file) return
     setImportState({ eventId, kind: 'idle' })
+    setPendingCredentials(null)
+    let credentials: string
     try {
       const csv = await file.text()
-      const credentials = await importCsv.mutateAsync(csv)
-      downloadText('credentials.csv', credentials)
-      setImportState({
-        eventId,
-        kind: 'success',
-        message: '队伍已导入，凭据文件已下载（credentials.csv）。',
-      })
+      credentials = await importCsv.mutateAsync(csv)
     } catch (error) {
       setImportState({
         eventId,
@@ -107,8 +117,41 @@ export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
         message: errorMessage(error),
         fields: error instanceof ApiError ? error.fields : undefined,
       })
-    } finally {
       input.value = ''
+      return
+    }
+    input.value = ''
+    setPendingCredentials({ eventId, text: credentials })
+    // 导入与下载分开处理：下载失败不代表导入失败，保留凭据供用户重试。
+    try {
+      downloadText('credentials.csv', credentials)
+      setImportState({
+        eventId,
+        kind: 'success',
+        message: '队伍已导入，凭据文件已下载（credentials.csv）。',
+      })
+    } catch {
+      setImportState({
+        eventId,
+        kind: 'success',
+        message: downloadFailedMessage,
+        downloadFailed: true,
+      })
+    }
+  }
+
+  const handleRedownload = () => {
+    if (!storedCredentials) return
+    try {
+      downloadText('credentials.csv', storedCredentials.text)
+      setPendingCredentials(null)
+      setImportState({
+        eventId,
+        kind: 'success',
+        message: '凭据文件已重新下载（credentials.csv）。',
+      })
+    } catch {
+      setImportState({ eventId, kind: 'success', message: downloadFailedMessage, downloadFailed: true })
     }
   }
 
@@ -153,7 +196,20 @@ export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
               ) : null}
             </div>
             {notice.kind === 'success' ? (
-              <p className="text-sm text-emerald-300">{notice.message}</p>
+              <div className="space-y-2">
+                <p
+                  className={
+                    notice.downloadFailed ? 'text-sm text-amber-200' : 'text-sm text-emerald-300'
+                  }
+                >
+                  {notice.message}
+                </p>
+                {notice.downloadFailed && storedCredentials ? (
+                  <Button variant="outline" size="sm" onClick={handleRedownload}>
+                    重新下载凭据
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             {notice.kind === 'error' ? (
               <div className="space-y-1 text-sm text-red-400">
@@ -170,7 +226,13 @@ export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
           </div>
         ) : null}
 
-        {!canImport && !canApprove ? (
+        {!canManage ? (
+          <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-400">
+            {readOnlyNotice ?? '当前为只读视图，裁判可以查看队伍名单，但无法导入或审批队伍。'}
+          </p>
+        ) : null}
+
+        {canManage && !canImport && !canApprove ? (
           <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-400">
             赛事当前状态不可导入或审批队伍，只有草稿或报名中的赛事可以批量导入，报名中的赛事可以审批队伍。
           </p>
@@ -218,7 +280,11 @@ export function TeamsPanel({ eventId, status }: TeamsPanelProps) {
                       className="py-8 text-center text-sm text-slate-400"
                     >
                       还没有队伍。
-                      {canImport ? '可通过上方 CSV 批量导入。' : '报名开放后队伍会出现在这里。'}
+                      {canManage
+                        ? canImport
+                          ? '可通过上方 CSV 批量导入。'
+                          : '报名开放后队伍会出现在这里。'
+                        : '队伍名单为只读。'}
                     </TableCell>
                   </TableRow>
                 ) : (

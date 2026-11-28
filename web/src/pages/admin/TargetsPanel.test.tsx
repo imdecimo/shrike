@@ -248,4 +248,32 @@ describe('TargetsPanel', () => {
     expect(await screen.findByText('靶机参数不合法')).toBeInTheDocument()
     expect(screen.getByText('镜像：镜像不能为空')).toBeInTheDocument()
   })
+
+  it('closes the editor when the panel turns read-only', async () => {
+    stubFetch((url) =>
+      url === '/api/admin/events/1/targets'
+        ? jsonResponse({ targets: [sampleTarget()] })
+        : undefined,
+    )
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <TargetsPanel eventId={1} editable />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }))
+    expect(screen.getByLabelText('靶机名称')).toHaveValue('web')
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TargetsPanel eventId={1} editable={false} />
+      </QueryClientProvider>,
+    )
+
+    expect(screen.queryByLabelText('靶机名称')).not.toBeInTheDocument()
+    expect(screen.getByText(/只有草稿状态的赛事可以修改靶机/)).toBeInTheDocument()
+  })
 })

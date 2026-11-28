@@ -5,6 +5,7 @@ import { Badge, type BadgeVariant } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ApiError } from '@/lib/api'
+import { useEventRole } from '@/lib/eventRole'
 import { eventsApi } from '@/lib/events'
 import type {
   EventAction,
@@ -27,6 +28,10 @@ const statusMeta: Record<EventStatus, { label: string; variant: BadgeVariant }> 
   paused: { label: '已暂停', variant: 'warning' },
   finished: { label: '已结束', variant: 'muted' },
   archived: { label: '已归档', variant: 'muted' },
+}
+
+function statusMetaFor(status: EventStatus): { label: string; variant: BadgeVariant } {
+  return statusMeta[status] ?? { label: status, variant: 'muted' }
 }
 
 type ActionItem = { action: EventAction; label: string; danger?: boolean }
@@ -118,6 +123,11 @@ export function EventDetailPage() {
     enabled: validId,
     retry: false,
   })
+
+  const { role, isLoading: roleLoading } = useEventRole(id)
+  const canManageEvent = role === 'platform_admin' || role === 'admin'
+  const canWrite = canManageEvent && !roleLoading
+  const canManageStaff = role === 'platform_admin' && !roleLoading
 
   const transitionEvent = useMutation({
     mutationFn: (action: EventAction) => eventsApi.transition(id, action),
@@ -212,9 +222,10 @@ export function EventDetailPage() {
   const event = eventQuery.data
   if (!event) return <EventNotFound />
 
-  const status = statusMeta[event.status]
+  const status = statusMetaFor(event.status)
   const actions = actionsByStatus[event.status] ?? []
-  const deletable = event.status === 'draft' || event.status === 'archived'
+  const deletable = (event.status === 'draft' || event.status === 'archived') && canManageStaff
+  const canEditSettings = canManageEvent && event.status === 'draft'
   const mutating = transitionEvent.isPending || preflightEvent.isPending
 
   const handleDelete = () => {
@@ -257,6 +268,14 @@ export function EventDetailPage() {
         </div>
       </div>
 
+      {!roleLoading && role === 'referee' ? (
+        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="text-sm text-slate-300">
+            当前为只读视图：裁判可以查看赛事设置、靶机、队伍与 Staff，但无法修改任何配置或变更赛事状态。
+          </p>
+        </div>
+      ) : null}
+
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
@@ -265,31 +284,41 @@ export function EventDetailPage() {
               状态变更会立即生效；预检未通过时不会改变赛事状态。
             </CardDescription>
           </div>
-          <Button
-            variant="outline"
-            onClick={() => preflightEvent.mutate()}
-            disabled={mutating}
-          >
-            {preflightEvent.isPending ? '正在预检…' : '运行预检'}
-          </Button>
+          {canWrite ? (
+            <Button
+              variant="outline"
+              onClick={() => preflightEvent.mutate()}
+              disabled={mutating}
+            >
+              {preflightEvent.isPending ? '正在预检…' : '运行预检'}
+            </Button>
+          ) : null}
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {actions.length === 0 ? (
-              <p className="text-sm text-slate-400">已归档的赛事没有可执行的状态操作。</p>
-            ) : (
-              actions.map((item) => (
-                <Button
-                  key={item.action}
-                  variant={item.danger ? 'destructive' : 'outline'}
-                  disabled={mutating}
-                  onClick={() => transitionEvent.mutate(item.action)}
-                >
-                  {item.label}
-                </Button>
-              ))
-            )}
-          </div>
+          {canWrite ? (
+            <div className="flex flex-wrap gap-2">
+              {actions.length === 0 ? (
+                <p className="text-sm text-slate-400">已归档的赛事没有可执行的状态操作。</p>
+              ) : (
+                actions.map((item) => (
+                  <Button
+                    key={item.action}
+                    variant={item.danger ? 'destructive' : 'outline'}
+                    disabled={mutating}
+                    onClick={() => transitionEvent.mutate(item.action)}
+                  >
+                    {item.label}
+                  </Button>
+                ))
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">
+              {roleLoading
+                ? '正在确认当前账号权限…'
+                : '只有平台管理员或该赛事的管理员（admin）可以运行预检或变更赛事状态。'}
+            </p>
+          )}
           {actionError ? <p className="text-sm text-red-400">{actionError}</p> : null}
           <PreflightReport report={report} />
         </CardContent>
@@ -297,11 +326,33 @@ export function EventDetailPage() {
 
       <EventTabs
         event={event}
-        settings={<EventSettings event={event} />}
-        targetsPanel={
-          <TargetsPanel eventId={event.id} editable={event.status === 'draft'} />
+        settings={
+          <EventSettings event={event} editable={canManageEvent} loading={roleLoading} />
         }
-        teamsPanel={<TeamsPanel eventId={event.id} status={event.status} />}
+        targetsPanel={
+          <TargetsPanel
+            eventId={event.id}
+            editable={canEditSettings}
+            readOnlyNotice={
+              canManageEvent
+                ? undefined
+                : roleLoading
+                  ? '正在确认当前账号权限…'
+                  : '当前为只读视图，裁判无法新增、编辑或删除靶机。'
+            }
+          />
+        }
+        teamsPanel={
+          <TeamsPanel
+            key={event.id}
+            eventId={event.id}
+            status={event.status}
+            canManage={canWrite}
+            readOnlyNotice={
+              roleLoading ? '正在确认当前账号权限…' : undefined
+            }
+          />
+        }
         staffPanel={<StaffPanel eventId={event.id} />}
       />
     </section>

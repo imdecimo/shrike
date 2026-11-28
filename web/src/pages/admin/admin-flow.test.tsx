@@ -143,6 +143,12 @@ function stubBackend(): { fetchMock: ReturnType<typeof vi.fn>; backend: FakeBack
     const method = (init?.method ?? 'GET').toUpperCase()
     const eventId = 1
 
+    if (url === '/api/auth/me') {
+      return jsonResponse({
+        user: { id: 1, username: 'root', role: 'platform_admin' },
+        csrf_token: 'csrf-token',
+      })
+    }
     if (url === '/api/admin/events' && method === 'GET') {
       return jsonResponse({ events: backend.events })
     }
@@ -239,12 +245,12 @@ describe('admin flow', () => {
 
     // 1. 列表空态 → 打开创建表单 → 提交 → 进入详情。
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新建赛事' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新建赛事' }))
     fireEvent.change(screen.getByLabelText('赛事名称'), { target: { value: '集成赛' } })
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 
     expect(await screen.findByRole('heading', { name: '集成赛' })).toBeInTheDocument()
-    expect(screen.getByLabelText('赛事名称')).toHaveValue('集成赛')
+    expect(await screen.findByLabelText('赛事名称')).toHaveValue('集成赛')
     expect(backend.createdPayloads).toHaveLength(1)
     expect(backend.createdPayloads[0]).toMatchObject({
       name: '集成赛',
@@ -305,6 +311,12 @@ describe('admin flow', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === '/api/auth/me') {
+          return jsonResponse({
+            user: { id: 1, username: 'root', role: 'platform_admin' },
+            csrf_token: 'csrf-token',
+          })
+        }
         if (String(input) === '/api/admin/events' && init?.method === 'POST') {
           return jsonResponse(
             {
@@ -321,7 +333,7 @@ describe('admin flow', () => {
     renderAdminFlow()
 
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新建赛事' }))
+    fireEvent.click(await screen.findByRole('button', { name: '新建赛事' }))
     fireEvent.change(screen.getByLabelText('赛事名称'), { target: { value: 'x' } })
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 

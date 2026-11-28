@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ApiError } from '@/lib/api'
+import { useMe } from '@/lib/auth'
 import { eventsApi } from '@/lib/events'
 import type { Event, EventStatus } from '@/lib/types'
 import { EventForm } from './EventForm'
@@ -46,6 +47,10 @@ function formatStart(iso: string | null): string {
   return date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+function statusMetaFor(status: EventStatus): { label: string; variant: BadgeVariant } {
+  return statusMeta[status] ?? { label: status, variant: 'muted' }
+}
+
 function SubmitError({ error }: { error: unknown }) {
   if (!error) return null
   if (!(error instanceof ApiError)) {
@@ -71,7 +76,9 @@ export function EventsPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [showCreate, setShowCreate] = useState(false)
-  const eventsQuery = useQuery({ queryKey: ['admin-events'], queryFn: eventsApi.list })
+  const meQuery = useMe()
+  const isPlatformAdmin = meQuery.data?.user.role === 'platform_admin'
+  const eventsQuery = useQuery({ queryKey: ['admin-events'], queryFn: eventsApi.list, retry: false })
   const createEvent = useMutation({
     mutationFn: eventsApi.create,
     onSuccess: async (created) => {
@@ -126,12 +133,22 @@ export function EventsPage() {
           <h1 className="text-2xl font-semibold">赛事</h1>
           <p className="mt-1 text-sm text-slate-400">管理所有赛事，创建后可进入详情配置靶机与队伍。</p>
         </div>
-        <Button onClick={() => setShowCreate((visible) => !visible)}>
-          {showCreate ? '收起' : '新建赛事'}
-        </Button>
+        {isPlatformAdmin ? (
+          <Button onClick={() => setShowCreate((visible) => !visible)}>
+            {showCreate ? '收起' : '新建赛事'}
+          </Button>
+        ) : null}
       </div>
 
-      {showCreate ? (
+      {!meQuery.isPending && !isPlatformAdmin ? (
+        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="text-sm text-slate-300">
+            当前为只读视图：只有平台管理员可以新建或删除赛事，这里只列出您作为 Staff 参与的赛事。
+          </p>
+        </div>
+      ) : null}
+
+      {isPlatformAdmin && showCreate ? (
         <Card>
           <CardHeader>
             <CardTitle>新建赛事</CardTitle>
@@ -169,7 +186,7 @@ export function EventsPage() {
               </TableRow>
             ) : (
               events.map((event) => {
-                const status = statusMeta[event.status]
+                const status = statusMetaFor(event.status)
                 return (
                   <TableRow key={event.id}>
                     <TableCell className="font-medium text-slate-100">{event.name}</TableCell>

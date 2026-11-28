@@ -1,8 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { downloadText } from '@/lib/download'
 import type { EventStatus, Team } from '@/lib/types'
 import { TeamsPanel } from './TeamsPanel'
+
+// 保留真实的下载实现作为默认行为，用例可按需让 downloadText 抛错。
+vi.mock('@/lib/download', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/download')>()
+  return { ...actual, downloadText: vi.fn(actual.downloadText) }
+})
 
 afterEach(() => {
   cleanup()
@@ -61,13 +68,13 @@ function mockDownload() {
   return { createObjectURL, revokeObjectURL, click }
 }
 
-function renderPanel(status: EventStatus = 'registration') {
+function renderPanel(status: EventStatus = 'registration', canManage = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <TeamsPanel eventId={1} status={status} />
+      <TeamsPanel eventId={1} status={status} canManage={canManage} />
     </QueryClientProvider>,
   )
 }
@@ -274,5 +281,63 @@ describe('TeamsPanel', () => {
     expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
     expect(screen.getByText(/赛事当前状态不可导入或审批队伍/)).toBeInTheDocument()
+  })
+
+  it('hides import and approval for a read-only viewer', async () => {
+    stubFetch((url) =>
+      url === '/api/admin/events/1/teams'
+        ? jsonResponse({ teams: [sampleTeam()] })
+        : undefined,
+    )
+
+    renderPanel('registration', false)
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText(/裁判可以查看队伍名单/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('导入队伍 CSV')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/只有报名中的赛事可以审批队伍/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the import result when the credential download fails and offers a retry', async () => {
+    const credentials = 'username,password,team\ncaptain,secret,Alpha\n'
+    const downloadTextMock = vi.mocked(downloadText)
+    downloadTextMock.mockClear()
+    downloadTextMock.mockImplementationOnce(() => {
+      throw new Error('下载被浏览器拦截')
+    })
+    const fetchMock = stubFetch((url, init) => {
+      if (url === '/api/admin/events/1/teams' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ teams: [] })
+      }
+      if (url === '/api/admin/events/1/teams/import' && init?.method === 'POST') {
+        return new Response(credentials, {
+          status: 201,
+          headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+        })
+      }
+      return undefined
+    })
+
+    renderPanel('draft')
+
+    selectFile('team_name,affiliation,captain_username,member_usernames\nAlpha,计算机学院,captain,\n')
+
+    expect(
+      await screen.findByText('队伍已导入，但凭据文件下载失败，请点击重新下载。'),
+    ).toBeInTheDocument()
+    expect(
+      calledWith(fetchMock, '/api/admin/events/1/teams/import', 'POST'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/凭据文件已下载/)).not.toBeInTheDocument()
+
+    downloadTextMock.mockImplementationOnce(() => {})
+    fireEvent.click(screen.getByRole('button', { name: '重新下载凭据' }))
+
+    expect(await screen.findByText(/凭据文件已重新下载/)).toBeInTheDocument()
+    expect(downloadTextMock).toHaveBeenCalledTimes(2)
+    expect(downloadTextMock).toHaveBeenLastCalledWith('credentials.csv', credentials)
+    expect(screen.queryByRole('button', { name: '重新下载凭据' })).not.toBeInTheDocument()
   })
 })

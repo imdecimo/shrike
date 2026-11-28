@@ -38,7 +38,15 @@ function UpdateError({ error }: { error: unknown }) {
   )
 }
 
-export function EventSettings({ event }: { event: Event }) {
+export function EventSettings({
+  event,
+  editable = true,
+  loading = false,
+}: {
+  event: Event
+  editable?: boolean
+  loading?: boolean
+}) {
   const queryClient = useQueryClient()
   const updateEvent = useMutation({
     mutationFn: (payload: EventFormPayload) => eventsApi.update(event.id, payload),
@@ -59,6 +67,23 @@ export function EventSettings({ event }: { event: Event }) {
         <CardContent>
           <p className="text-sm text-slate-400">
             赛事当前不是草稿状态，设置已锁定。只有草稿状态可以修改赛事配置；如需调整，请先通过生命周期操作返回草稿。
+          </p>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (!editable) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>赛事设置</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-slate-400">
+            {loading
+              ? '正在确认当前账号权限…'
+              : '当前为只读视图，裁判无法修改赛事设置。如需调整配置，请联系平台管理员或该赛事的管理员（admin）。'}
           </p>
         </CardContent>
       </Card>

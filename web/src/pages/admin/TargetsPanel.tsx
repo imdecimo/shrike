@@ -92,22 +92,32 @@ type Editor =
 type TargetsPanelProps = {
   eventId: number
   editable: boolean
+  readOnlyNotice?: string
 }
 
-export function TargetsPanel({ eventId, editable }: TargetsPanelProps) {
+export function TargetsPanel({ eventId, editable, readOnlyNotice }: TargetsPanelProps) {
   const queryClient = useQueryClient()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [deleteError, setDeleteError] = useState<{ eventId: number; message: string | null }>({
     eventId,
     message: null,
   })
-  const activeEditor = editor?.eventId === eventId ? editor : null
 
   const targetsQuery = useQuery({
     queryKey: ['targets', eventId],
     queryFn: () => targetsApi.list(eventId),
     retry: false,
   })
+
+  const targets = targetsQuery.data?.targets ?? []
+  const editorStale =
+    editor !== null &&
+    editor.mode === 'edit' &&
+    targetsQuery.isSuccess &&
+    !targets.some((target) => target.id === editor.target.id)
+  // 权限/赛事状态收紧或靶机已被删除时，编辑器在渲染阶段直接关闭，不留可提交的旧表单。
+  const activeEditor =
+    editor?.eventId === eventId && editable && !editorStale ? editor : null
 
   const invalidate = async () => {
     await Promise.all([
@@ -170,7 +180,6 @@ export function TargetsPanel({ eventId, editable }: TargetsPanelProps) {
   }
 
   const errors = deleteError.eventId === eventId ? deleteError.message : null
-  const targets = targetsQuery.data?.targets ?? []
   const submitError =
     activeEditor?.mode === 'edit' ? updateTarget.error : activeEditor ? createTarget.error : null
   const submitting = createTarget.isPending || updateTarget.isPending
@@ -191,7 +200,8 @@ export function TargetsPanel({ eventId, editable }: TargetsPanelProps) {
       <CardContent className="space-y-4">
         {!editable ? (
           <p className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-400">
-            赛事当前状态不可编辑靶机，只有草稿状态的赛事可以修改靶机；返回草稿后可在此新增、编辑或删除。
+            {readOnlyNotice ??
+              '赛事当前状态不可编辑靶机，只有草稿状态的赛事可以修改靶机；返回草稿后可在此新增、编辑或删除。'}
           </p>
         ) : null}
 
