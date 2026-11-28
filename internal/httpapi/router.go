@@ -59,6 +59,12 @@ func New(deps Deps) http.Handler {
 		r.Post("/auth/password", h.requireSession(h.changePassword))
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/logout", h.requireSession(h.logout))
+
+		r.Route("/admin", func(r chi.Router) {
+			r.Post("/users", h.requireAdmin(h.adminCreateUser))
+			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
+			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
+		})
 	})
 
 	return r
