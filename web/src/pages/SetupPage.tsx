@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
@@ -6,8 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api, ApiError } from '@/lib/api'
-
-type SetupStatus = { needs_setup: boolean }
+import { useSetupStatus } from '@/lib/auth'
 
 export function SetupPage() {
   const [token, setToken] = useState('')
@@ -15,10 +13,7 @@ export function SetupPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const navigate = useNavigate()
-  const status = useQuery({
-    queryKey: ['setup-status'],
-    queryFn: () => api<SetupStatus>('/setup/status'),
-  })
+  const status = useSetupStatus()
 
   useEffect(() => {
     if (status.data && !status.data.needs_setup) {

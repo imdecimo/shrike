@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, setCSRFToken } from './api'
+import { api, ApiError, setCSRFToken } from './api'
 
 describe('api client', () => {
   afterEach(() => {
@@ -37,5 +37,37 @@ describe('api client', () => {
     await api('/auth/me')
     const init = fetchMock.mock.calls[0][1] as RequestInit
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBeNull()
+  })
+
+  it('turns the error envelope into an ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: { code: 'internal_error', message: '服务器内部错误' } }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      ),
+    )
+
+    const error = await api('/auth/me').catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 500, code: 'internal_error', message: '服务器内部错误' })
+  })
+
+  it('falls back to the status text for a non-JSON error body', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('bad gateway', { status: 502 })),
+    )
+
+    const error = await api('/auth/me').catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 502, code: 'http_error' })
   })
 })

@@ -6,6 +6,8 @@ export type Me = {
   csrf_token: string
 }
 
+export type SetupStatus = { needs_setup: boolean }
+
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
@@ -16,6 +18,7 @@ export function useMe() {
         return me
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
+          setCSRFToken('')
           return null
         }
         throw err
@@ -23,5 +26,13 @@ export function useMe() {
     },
     retry: false,
     staleTime: 30_000,
+  })
+}
+
+export function useSetupStatus() {
+  return useQuery({
+    queryKey: ['setup-status'],
+    queryFn: () => api<SetupStatus>('/setup/status'),
+    retry: false,
   })
 }

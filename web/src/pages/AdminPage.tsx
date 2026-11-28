@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
+import { ErrorState } from '@/components/ErrorState'
 import { useMe } from '@/lib/auth'
 
 export function AdminPage() {
@@ -12,6 +13,17 @@ export function AdminPage() {
     }
   }, [me.isSuccess, me.data, navigate])
 
+  if (me.isError) {
+    return (
+      <ErrorState
+        message="无法加载当前用户信息，请确认后端服务是否正常，然后重试。"
+        onRetry={() => {
+          void me.refetch()
+        }}
+        retrying={me.isFetching}
+      />
+    )
+  }
   if (me.isLoading) {
     return <p className="text-slate-400">加载中…</p>
   }

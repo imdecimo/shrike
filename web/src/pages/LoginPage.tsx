@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -48,6 +48,11 @@ export function LoginPage() {
             {error && <p className="text-sm text-red-400">{error}</p>}
             <Button type="submit" className="w-full">登录</Button>
           </form>
+          <p className="mt-4 text-center text-sm text-slate-400">
+            <Link to="/setup" className="text-cyan-300 hover:underline">
+              首次部署？前往初始化
+            </Link>
+          </p>
         </CardContent>
       </Card>
     </div>
