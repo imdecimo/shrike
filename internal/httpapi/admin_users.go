@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 // 只有 username 唯一约束才能说明用户名被占用；其它 23505（例如未来新增的唯一索引）

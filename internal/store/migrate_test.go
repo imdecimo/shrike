@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/decimo/awd-arena/internal/store"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/store"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestMigrateCreatesCoreTables(t *testing.T) {

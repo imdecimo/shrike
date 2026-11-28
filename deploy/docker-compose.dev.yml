@@ -2,18 +2,18 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: arena
-      POSTGRES_PASSWORD: arena
-      POSTGRES_DB: arena
+      POSTGRES_USER: shrike
+      POSTGRES_PASSWORD: shrike
+      POSTGRES_DB: shrike
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - arena-dev-pg:/var/lib/postgresql/data
+      - shrike-dev-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U arena -d arena"]
+      test: ["CMD-SHELL", "pg_isready -U shrike -d shrike"]
       interval: 3s
       timeout: 3s
       retries: 20
 
 volumes:
-  arena-dev-pg:
+  shrike-dev-pg:

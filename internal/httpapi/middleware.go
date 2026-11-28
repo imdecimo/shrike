@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/decimo/awd-arena/internal/auth"
+	"github.com/decimo/shrike/internal/auth"
 )
 
 func (h *Handlers) loadSession(next http.Handler) http.Handler {

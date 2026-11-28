@@ -12,12 +12,12 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/doctor"
-	"github.com/decimo/awd-arena/internal/healthcheck"
-	"github.com/decimo/awd-arena/internal/httpapi"
-	"github.com/decimo/awd-arena/internal/store"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/doctor"
+	"github.com/decimo/shrike/internal/healthcheck"
+	"github.com/decimo/shrike/internal/httpapi"
+	"github.com/decimo/shrike/internal/store"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 func main() {

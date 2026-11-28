@@ -16,7 +16,7 @@ func validEnv() map[string]string {
 	return map[string]string{
 		"APP_ENV":          "development",
 		"SECRET_KEY":       "0123456789abcdef0123456789abcdef",
-		"DATABASE_URL":     "postgres://arena:arena@localhost:5432/arena?sslmode=disable",
+		"DATABASE_URL":     "postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable",
 		"PUBLIC_BASE_URL":  "http://localhost:5173",
 		"PORT_RANGE_START": "20000",
 		"PORT_RANGE_END":   "30000",
@@ -41,7 +41,7 @@ func TestLoadProductionCookieSecure(t *testing.T) {
 	setEnv(t, map[string]string{
 		"APP_ENV":         "production",
 		"SECRET_KEY":      "0123456789abcdef0123456789abcdef",
-		"DATABASE_URL":    "postgres://arena:arena@localhost:5432/arena?sslmode=disable",
+		"DATABASE_URL":    "postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable",
 		"PUBLIC_BASE_URL": "https://ctf.example.com",
 	})
 	c, err := Load()

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/shrike/internal/config"
 )
 
 func TestSPAFallbackAndAPI404(t *testing.T) {

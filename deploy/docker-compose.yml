@@ -6,7 +6,7 @@ services:
       APP_ENV: production
       HTTP_ADDR: :8080
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
-      DATABASE_URL: postgres://arena:${POSTGRES_PASSWORD}@postgres:5432/arena?sslmode=disable
+      DATABASE_URL: postgres://shrike:${POSTGRES_PASSWORD}@postgres:5432/shrike?sslmode=disable
       SECRET_KEY: ${SECRET_KEY}
       ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN}
       CHECKER_DIR: /checkers
@@ -18,7 +18,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ../checkers:/checkers:ro
-      - arena-uploads:/data/uploads
+      - shrike-uploads:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,13 +33,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: arena
+      POSTGRES_USER: shrike
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: arena
+      POSTGRES_DB: shrike
     volumes:
-      - arena-pg:/var/lib/postgresql/data
+      - shrike-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U arena -d arena"]
+      test: ["CMD-SHELL", "pg_isready -U shrike -d shrike"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -61,7 +61,7 @@ services:
         condition: service_healthy
 
 volumes:
-  arena-pg:
-  arena-uploads:
+  shrike-pg:
+  shrike-uploads:
   caddy-data:
   caddy-config:

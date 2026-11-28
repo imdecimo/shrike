@@ -1,4 +1,4 @@
-# AWD Arena
+# Shrike
 
 现代化 AWD CTF 赛事平台（开发中，当前为 M0 基础与认证）。
 
@@ -43,7 +43,7 @@ make ci
 `make ci` 依次执行 generate → lint → test → build。它不会设置 `TEST_DATABASE_URL`，因此未导出该变量时数据库相关测试会跳过而不是失败；要连上真实数据库跑一遍：
 
 ```bash
-make test-db TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable'
+make test-db TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable'
 ```
 
 `make smoke` 跑的是真实端到端流程，需要满足：

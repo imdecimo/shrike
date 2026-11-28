@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func newTestUserSession(t *testing.T, pool *pgxpool.Pool, q *db.Queries, username, role string) (rawToken, csrf string, userID int64) {

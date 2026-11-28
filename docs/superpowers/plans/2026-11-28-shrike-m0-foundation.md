@@ -1,4 +1,4 @@
-# AWD Arena M0 基础与认证 Implementation Plan
+# Shrike M0 基础与认证 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.23+、chi v5、pgx v5、sqlc、golang-migrate、argon2id、React 19、TypeScript（strict）、Vite、Tailwind CSS 4、TanStack Router/Query、shadcn/ui、Vitest、PostgreSQL 16、Docker Compose、Caddy。
 
-**Spec:** `docs/superpowers/specs/2026-11-28-awd-arena-design.md`
+**Spec:** `docs/superpowers/specs/2026-11-28-shrike-design.md`
 
 ## Plan Series
 
@@ -24,10 +24,10 @@
 ## Global Constraints
 
 - Go 1.23+、Node 22+、pnpm 9+、PostgreSQL 16、Docker 24+。
-- Module path：`github.com/decimo/awd-arena`；仓库根目录：`/home/decimo/awd_platform/arena`。
+- Module path：`github.com/decimo/shrike`；仓库根目录：`/home/decimo/awd_platform/shrike`。
 - 数据库时间一律 UTC；API 时间戳 RFC3339；展示时区由 `TZ` 配置（默认 `Asia/Shanghai`）。
 - 密码至少 10 字符；用户名 3–32 字符，匹配 `^[A-Za-z0-9_-]+$`，数据库用 `citext` 做大小写不敏感唯一。
-- 会话 Cookie 名 `awd_session`：HttpOnly、SameSite=Lax、`APP_ENV=production` 时 Secure、TTL 7 天。
+- 会话 Cookie 名 `shrike_session`：HttpOnly、SameSite=Lax、`APP_ENV=production` 时 Secure、TTL 7 天。
 - 所有非 GET/HEAD/OPTIONS 请求：浏览器携带 `Origin` 时，必须与请求 Host 或 `PUBLIC_BASE_URL` 一致；已登录请求还必须带 `X-CSRF-Token`。
 - 仅当 `TRUST_PROXY=true` 时才信任 `X-Forwarded-For`；默认 `false`。
 - 所有状态变更（登录、初始化、用户管理、改密）写 `audit_logs`。
@@ -69,8 +69,8 @@
 - [ ] **Step 1: 初始化模块与目录**
 
 ```bash
-cd /home/decimo/awd_platform/arena
-go mod init github.com/decimo/awd-arena
+cd /home/decimo/awd_platform/shrike
+go mod init github.com/decimo/shrike
 go get github.com/go-chi/chi/v5@v5.1.0
 mkdir -p cmd/server internal/config internal/httpapi
 ```
@@ -98,7 +98,7 @@ func TestLoadValid(t *testing.T) {
 	setEnv(t, map[string]string{
 		"APP_ENV":          "development",
 		"SECRET_KEY":       "0123456789abcdef0123456789abcdef",
-		"DATABASE_URL":     "postgres://arena:arena@localhost:5432/arena?sslmode=disable",
+		"DATABASE_URL":     "postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable",
 		"PUBLIC_BASE_URL":  "http://localhost:5173",
 		"PORT_RANGE_START": "20000",
 		"PORT_RANGE_END":   "30000",
@@ -284,7 +284,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/shrike/internal/config"
 )
 
 func TestHealthz(t *testing.T) {
@@ -352,7 +352,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/shrike/internal/config"
 )
 
 type Deps struct {
@@ -406,8 +406,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/httpapi"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/httpapi"
 )
 
 func main() {
@@ -504,7 +504,7 @@ checkers/*
 APP_ENV=development
 HTTP_ADDR=:8080
 PUBLIC_BASE_URL=http://localhost:5173
-DATABASE_URL=postgres://arena:arena@localhost:5432/arena?sslmode=disable
+DATABASE_URL=postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
 SECRET_KEY=replace-with-at-least-32-random-bytes
 ADMIN_BOOTSTRAP_TOKEN=replace-with-one-time-token
 CHECKER_DIR=./checkers
@@ -560,7 +560,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestMigrateCreatesCoreTables(t *testing.T) {
@@ -731,7 +731,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/store"
+	"github.com/decimo/shrike/internal/store"
 )
 
 func NewDB(t *testing.T) *pgxpool.Pool {
@@ -805,21 +805,21 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: arena
-      POSTGRES_PASSWORD: arena
-      POSTGRES_DB: arena
+      POSTGRES_USER: shrike
+      POSTGRES_PASSWORD: shrike
+      POSTGRES_DB: shrike
     ports:
       - "5432:5432"
     volumes:
-      - arena-dev-pg:/var/lib/postgresql/data
+      - shrike-dev-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U arena -d arena"]
+      test: ["CMD-SHELL", "pg_isready -U shrike -d shrike"]
       interval: 3s
       timeout: 3s
       retries: 20
 
 volumes:
-  arena-dev-pg:
+  shrike-dev-pg:
 ```
 
 Run:
@@ -833,7 +833,7 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/store -run TestMigrate -v
 ```
 
@@ -1074,8 +1074,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestCreateAndGetUser(t *testing.T) {
@@ -1112,7 +1112,7 @@ func TestCreateAndGetUser(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/store -run TestCreateAndGetUser -v
 ```
 
@@ -1286,9 +1286,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestCreateGetDeleteSession(t *testing.T) {
@@ -1333,7 +1333,7 @@ func TestCreateGetDeleteSession(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/store -run TestCreateGetDeleteSession -v
 ```
 
@@ -1382,10 +1382,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func newTestUserSession(t *testing.T, pool *pgxpool.Pool, q *db.Queries, username, role string) (rawToken, csrf string, userID int64) {
@@ -1511,7 +1511,7 @@ func TestCSRFProtect(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestMe|TestCSRF' -v
 ```
 
@@ -1534,11 +1534,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
-const sessionCookieName = "awd_session"
+const sessionCookieName = "shrike_session"
 
 type Handlers struct {
 	cfg config.Config
@@ -1610,7 +1610,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/decimo/awd-arena/internal/auth"
+	"github.com/decimo/shrike/internal/auth"
 )
 
 func (h *Handlers) loadSession(next http.Handler) http.Handler {
@@ -1768,7 +1768,7 @@ Run: `make generate`
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestMe|TestCSRF' -v
 ```
 
@@ -1907,10 +1907,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func newAuthTestServer(t *testing.T) (http.Handler, *pgxpool.Pool, *db.Queries, string, string) {
@@ -2036,7 +2036,7 @@ func TestLoginIgnoresSpoofedForwardedForByDefault(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestLogin' -v
 ```
 
@@ -2061,8 +2061,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/time/rate"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 type loginRequest struct {
@@ -2184,7 +2184,7 @@ Run:
 ```bash
 go get golang.org/x/time@v0.8.0
 go mod tidy
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestLogin|TestLimiter' -v
 ```
 
@@ -2232,10 +2232,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestRegisterAndCaseInsensitiveDuplicate(t *testing.T) {
@@ -2323,7 +2323,7 @@ func nowPlusSessionTTL() time.Time { return time.Now().Add(auth.SessionTTL) }
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestRegister|TestChangePassword' -v
 ```
 
@@ -2389,8 +2389,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 type credentialsRequest struct {
@@ -2512,7 +2512,7 @@ Run:
 
 ```bash
 make generate
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run 'TestRegister|TestChangePassword' -v
 ```
 
@@ -2559,9 +2559,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestSetupConcurrentOnlyOneAdmin(t *testing.T) {
@@ -2644,7 +2644,7 @@ func TestSetupRequiresTokenAndStopsAfterComplete(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run TestSetup -v
 ```
 
@@ -2663,7 +2663,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 var ErrSetupComplete = errors.New("setup already complete")
@@ -2713,8 +2713,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store"
 )
 
 func (h *Handlers) setupStatus(w http.ResponseWriter, r *http.Request) {
@@ -2810,7 +2810,7 @@ func (h *Handlers) setup(w http.ResponseWriter, r *http.Request) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run TestSetup -race -v
 ```
 
@@ -2852,9 +2852,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/store"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/store"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestCannotDisableLastAdmin(t *testing.T) {
@@ -2890,7 +2890,7 @@ func TestCannotDisableLastAdmin(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/store -run TestCannotDisableLastAdmin -v
 ```
 
@@ -2909,7 +2909,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 var ErrLastAdmin = errors.New("cannot disable the last active platform admin")
@@ -2964,10 +2964,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestAdminUsersRequireRole(t *testing.T) {
@@ -3034,7 +3034,7 @@ func TestAdminCreatesUserAndResetsPassword(t *testing.T) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/httpapi -run TestAdmin -v
 ```
 
@@ -3056,9 +3056,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store"
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 type adminCreateUserRequest struct {
@@ -3184,7 +3184,7 @@ func (h *Handlers) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 Run:
 
 ```bash
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' \
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' \
   go test ./internal/store ./internal/httpapi -run 'TestCannot|TestAdmin' -v
 ```
 
@@ -3227,7 +3227,7 @@ git commit -m "feat: add admin user management with last-admin protection"
 - [ ] **Step 1: 创建 Vite 应用并安装依赖**
 
 ```bash
-cd /home/decimo/awd_platform/arena
+cd /home/decimo/awd_platform/shrike
 pnpm create vite web --template react-ts
 cd web
 pnpm add @tanstack/react-router @tanstack/react-query react-hook-form @hookform/resolvers zod clsx tailwind-merge class-variance-authority lucide-react sonner
@@ -3505,7 +3505,7 @@ export function Root() {
     <div className="min-h-full">
       <header className="border-b border-white/10 px-6 py-4">
         <Link to="/admin" className="text-lg font-semibold tracking-wide text-cyan-300">
-          AWD Arena
+          Shrike
         </Link>
       </header>
       <main className="mx-auto w-full max-w-6xl p-6">
@@ -3927,7 +3927,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/shrike/internal/config"
 )
 
 func TestSPAFallbackAndAPI404(t *testing.T) {
@@ -4031,7 +4031,7 @@ services:
       APP_ENV: production
       HTTP_ADDR: :8080
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
-      DATABASE_URL: postgres://arena:${POSTGRES_PASSWORD}@postgres:5432/arena?sslmode=disable
+      DATABASE_URL: postgres://shrike:${POSTGRES_PASSWORD}@postgres:5432/shrike?sslmode=disable
       SECRET_KEY: ${SECRET_KEY}
       ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN}
       CHECKER_DIR: /checkers
@@ -4043,7 +4043,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ../checkers:/checkers:ro
-      - arena-uploads:/data/uploads
+      - shrike-uploads:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -4051,13 +4051,13 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: arena
+      POSTGRES_USER: shrike
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: arena
+      POSTGRES_DB: shrike
     volumes:
-      - arena-pg:/var/lib/postgresql/data
+      - shrike-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U arena -d arena"]
+      test: ["CMD-SHELL", "pg_isready -U shrike -d shrike"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -4077,8 +4077,8 @@ services:
       - platform
 
 volumes:
-  arena-pg:
-  arena-uploads:
+  shrike-pg:
+  shrike-uploads:
   caddy-data:
   caddy-config:
 ```
@@ -4112,7 +4112,7 @@ Run:
 ```bash
 pnpm -C web build
 go build ./...
-docker build -t awd-arena:dev .
+docker build -t shrike:dev .
 ```
 
 Expected: 镜像构建成功；`internal/webui/dist/index.html` 存在。
@@ -4203,8 +4203,8 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store"
 )
 
 type Check struct {
@@ -4381,19 +4381,19 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: arena
-          POSTGRES_PASSWORD: arena
-          POSTGRES_DB: arena
+          POSTGRES_USER: shrike
+          POSTGRES_PASSWORD: shrike
+          POSTGRES_DB: shrike
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U arena -d arena"
+          --health-cmd "pg_isready -U shrike -d shrike"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://arena:arena@localhost:5432/arena?sslmode=disable
-      DATABASE_URL: postgres://arena:arena@localhost:5432/arena?sslmode=disable
+      TEST_DATABASE_URL: postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
+      DATABASE_URL: postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
       SECRET_KEY: 0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
@@ -4524,7 +4524,7 @@ smoke:
 `README.md`：
 
 ````markdown
-# AWD Arena
+# Shrike
 
 现代化 AWD CTF 赛事平台（开发中，当前为 M0 基础与认证）。
 
@@ -4559,7 +4559,7 @@ Run:
 ```bash
 make generate
 go vet ./...
-TEST_DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable' go test -p 1 ./... -race
+TEST_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable' go test -p 1 ./... -race
 pnpm -C web test
 pnpm -C web build
 go build ./...
@@ -4574,7 +4574,7 @@ Expected: 全部通过。
 ```bash
 docker compose -f deploy/docker-compose.dev.yml down -v
 docker compose -f deploy/docker-compose.dev.yml up -d
-export DATABASE_URL='postgres://arena:arena@localhost:5432/arena?sslmode=disable'
+export DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable'
 export SECRET_KEY='0123456789abcdef0123456789abcdef'
 export ADMIN_BOOTSTRAP_TOKEN='smoke-token'
 export PUBLIC_BASE_URL='http://localhost:8080'

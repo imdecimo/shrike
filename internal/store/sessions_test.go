@@ -7,9 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestCreateGetDeleteSession(t *testing.T) {

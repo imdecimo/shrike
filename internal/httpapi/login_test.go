@@ -14,10 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func newAuthTestServer(t *testing.T) (http.Handler, *pgxpool.Pool, *db.Queries, string, string) {

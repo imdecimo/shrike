@@ -1,4 +1,4 @@
-TEST_DATABASE_URL ?= postgres://arena:arena@localhost:5432/arena?sslmode=disable
+TEST_DATABASE_URL ?= postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
 BASE ?= http://localhost:8080
 
 .PHONY: dev api web db-up db-down generate test test-db test-fast build lint doctor ci smoke

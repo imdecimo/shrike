@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/shrike/internal/config"
 )
 
 func TestHealthz(t *testing.T) {

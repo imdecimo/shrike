@@ -11,9 +11,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/webui"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/webui"
 )
 
 type Deps struct {

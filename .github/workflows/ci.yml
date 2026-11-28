@@ -11,19 +11,19 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: arena
-          POSTGRES_PASSWORD: arena
-          POSTGRES_DB: arena
+          POSTGRES_USER: shrike
+          POSTGRES_PASSWORD: shrike
+          POSTGRES_DB: shrike
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U arena -d arena"
+          --health-cmd "pg_isready -U shrike -d shrike"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://arena:arena@localhost:5432/arena?sslmode=disable
-      DATABASE_URL: postgres://arena:arena@localhost:5432/arena?sslmode=disable
+      TEST_DATABASE_URL: postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
+      DATABASE_URL: postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
       SECRET_KEY: 0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4

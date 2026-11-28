@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/store"
+	"github.com/decimo/shrike/internal/store"
 )
 
 func NewDB(t *testing.T) *pgxpool.Pool {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 var ErrLastAdmin = errors.New("cannot disable the last active platform admin")

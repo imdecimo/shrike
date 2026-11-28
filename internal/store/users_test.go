@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestCreateAndGetUser(t *testing.T) {

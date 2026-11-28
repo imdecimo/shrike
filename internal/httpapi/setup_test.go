@@ -11,10 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/decimo/awd-arena/internal/auth"
-	"github.com/decimo/awd-arena/internal/config"
-	"github.com/decimo/awd-arena/internal/store/db"
-	"github.com/decimo/awd-arena/internal/store/storetest"
+	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 func TestSetupConcurrentOnlyOneAdmin(t *testing.T) {

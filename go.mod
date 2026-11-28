@@ -1,4 +1,4 @@
-module github.com/decimo/awd-arena
+module github.com/decimo/shrike
 
 go 1.23
 
