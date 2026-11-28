@@ -44,3 +44,6 @@ DELETE FROM team_members WHERE team_id=$1 AND user_id=$2;
 
 -- name: GetTeamByEventAndName :one
 SELECT * FROM teams WHERE event_id=$1 AND name=$2;
+
+-- name: ListApprovedTeamsByEvent :many
+SELECT * FROM teams WHERE event_id=$1 AND status='approved' ORDER BY name;

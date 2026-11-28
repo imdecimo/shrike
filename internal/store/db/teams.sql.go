@@ -219,6 +219,40 @@ func (q *Queries) GetTeamMember(ctx context.Context, arg GetTeamMemberParams) (T
 	return i, err
 }
 
+const listApprovedTeamsByEvent = `-- name: ListApprovedTeamsByEvent :many
+SELECT id, event_id, name, logo_path, affiliation, invite_code, status, created_at, updated_at FROM teams WHERE event_id=$1 AND status='approved' ORDER BY name
+`
+
+func (q *Queries) ListApprovedTeamsByEvent(ctx context.Context, eventID int64) ([]Team, error) {
+	rows, err := q.db.Query(ctx, listApprovedTeamsByEvent, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Team
+	for rows.Next() {
+		var i Team
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.Name,
+			&i.LogoPath,
+			&i.Affiliation,
+			&i.InviteCode,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeamMembers = `-- name: ListTeamMembers :many
 SELECT m.team_id, m.user_id, u.username, m.role, m.created_at
 FROM team_members m JOIN users u ON u.id=m.user_id

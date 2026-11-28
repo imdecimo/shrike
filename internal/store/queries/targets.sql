@@ -19,3 +19,6 @@ WHERE id=$1;
 
 -- name: DeleteTarget :exec
 DELETE FROM targets WHERE id=$1;
+
+-- name: ListEnabledTargetsByEvent :many
+SELECT * FROM targets WHERE event_id=$1 AND enabled=true ORDER BY order_index, id;

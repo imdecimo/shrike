@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS jobs;
+DROP TABLE IF EXISTS port_allocations;
+DROP TABLE IF EXISTS gameboxes;

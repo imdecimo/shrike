@@ -45,6 +45,44 @@ type EventStaff struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type Gamebox struct {
+	ID                    int64              `json:"id"`
+	EventID               int64              `json:"event_id"`
+	TeamID                int64              `json:"team_id"`
+	TargetID              int64              `json:"target_id"`
+	ContainerID           pgtype.Text        `json:"container_id"`
+	HostPort              pgtype.Int4        `json:"host_port"`
+	Status                string             `json:"status"`
+	CurrentFlagCiphertext []byte             `json:"current_flag_ciphertext"`
+	CurrentFlagHash       []byte             `json:"current_flag_hash"`
+	CurrentFlagRound      pgtype.Int8        `json:"current_flag_round"`
+	LastError             string             `json:"last_error"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
+type Job struct {
+	ID          int64              `json:"id"`
+	Kind        string             `json:"kind"`
+	Payload     []byte             `json:"payload"`
+	RunAt       pgtype.Timestamptz `json:"run_at"`
+	Status      string             `json:"status"`
+	Attempts    int32              `json:"attempts"`
+	MaxAttempts int32              `json:"max_attempts"`
+	LockedBy    pgtype.Text        `json:"locked_by"`
+	LockedAt    pgtype.Timestamptz `json:"locked_at"`
+	LastError   string             `json:"last_error"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PortAllocation struct {
+	Port      int32              `json:"port"`
+	EventID   int64              `json:"event_id"`
+	GameboxID pgtype.Int8        `json:"gamebox_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type Session struct {
 	ID         []byte             `json:"id"`
 	UserID     int64              `json:"user_id"`
