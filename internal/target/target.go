@@ -2,6 +2,7 @@ package target
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -204,32 +205,40 @@ func Validate(in Input, checkerDir string) []FieldError {
 }
 
 // validateCheckerScript resolves raw against checkerDir and returns the first
-// problem as a message ("" when the script is usable). Checker paths are
-// stored relative to CHECKER_DIR; absolute paths and ".." escapes are
-// rejected before any filesystem access.
+// problem as a message ("" when the script is usable).
 func validateCheckerScript(checkerDir, raw string) string {
+	if _, err := ResolveCheckerScript(checkerDir, raw); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// ResolveCheckerScript resolves a checker path relative to CHECKER_DIR and
+// returns the symlink-resolved absolute path. Absolute paths and ".." escapes
+// are rejected before any filesystem access.
+func ResolveCheckerScript(checkerDir, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "Checker 脚本路径不能为空"
+		return "", errors.New("Checker 脚本路径不能为空")
 	}
 	if utf8.RuneCountInString(raw) > checkerPathMaxLen {
-		return fmt.Sprintf("Checker 脚本路径不能超过 %d 个字符", checkerPathMaxLen)
+		return "", fmt.Errorf("Checker 脚本路径不能超过 %d 个字符", checkerPathMaxLen)
 	}
 	if filepath.IsAbs(raw) {
-		return "Checker 脚本路径必须是相对 CHECKER_DIR 的路径"
+		return "", errors.New("Checker 脚本路径必须是相对 CHECKER_DIR 的路径")
 	}
 	cleaned := filepath.Clean(raw)
 	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
-		return "Checker 脚本路径不能越出 CHECKER_DIR"
+		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 
 	base, err := filepath.Abs(checkerDir)
 	if err != nil {
-		return "CHECKER_DIR 配置无效"
+		return "", errors.New("CHECKER_DIR 配置无效")
 	}
 	candidate := filepath.Join(base, cleaned)
 	if !withinDir(base, candidate) {
-		return "Checker 脚本路径不能越出 CHECKER_DIR"
+		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 	// Resolve symlinks so a link inside CHECKER_DIR cannot point outside it.
 	resolvedBase, err := filepath.EvalSymlinks(base)
@@ -238,22 +247,22 @@ func validateCheckerScript(checkerDir, raw string) string {
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return "Checker 脚本不存在"
+		return "", errors.New("Checker 脚本不存在")
 	}
 	if !withinDir(resolvedBase, resolved) {
-		return "Checker 脚本路径不能越出 CHECKER_DIR"
+		return "", errors.New("Checker 脚本路径不能越出 CHECKER_DIR")
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return "Checker 脚本不存在"
+		return "", errors.New("Checker 脚本不存在")
 	}
 	if !info.Mode().IsRegular() {
-		return "Checker 脚本必须是普通文件"
+		return "", errors.New("Checker 脚本必须是普通文件")
 	}
 	if info.Mode().Perm()&0o111 == 0 {
-		return "Checker 脚本不可执行"
+		return "", errors.New("Checker 脚本不可执行")
 	}
-	return ""
+	return resolved, nil
 }
 
 func withinDir(base, candidate string) bool {
