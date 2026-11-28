@@ -26,7 +26,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "配置无效: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(doctor.Run(context.Background(), cfg, os.Stdout))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		os.Exit(doctor.Run(ctx, cfg, os.Stdout))
 	}
 
 	cfg, err := config.Load()
