@@ -123,22 +123,29 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	}
 	stopHeartbeat()
 
+	// Finalizing must not depend on the request context: a shutdown that
+	// cancels ctx after the handler finished would otherwise strand the row in
+	// running. Every finalize call gets a fresh bounded context.
+	finalize, cancelFinalize := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFinalize()
+
 	if runErr == nil {
-		return true, w.q.CompleteJob(ctx, job.ID)
+		return true, w.q.CompleteJob(finalize, job.ID)
 	}
 	if ctx.Err() != nil {
 		// Shutdown cancelled the handler: put the job back at the front of the
 		// queue so a restart picks it up immediately instead of waiting out a
 		// backoff delay.
-		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = w.q.RetryJob(bg, db.RetryJobParams{ID: job.ID, LastError: "worker stopped", DelaySeconds: 0})
-		return true, nil
+		requeueErr := w.q.RetryJob(finalize, db.RetryJobParams{ID: job.ID, LastError: "worker stopped", DelaySeconds: 0})
+		if requeueErr != nil {
+			w.cfg.Logger.Warn("shutdown requeue failed", "job", job.ID, "error", requeueErr)
+		}
+		return true, requeueErr
 	}
 	if job.Attempts >= job.MaxAttempts {
-		return true, w.q.FailJob(ctx, db.FailJobParams{ID: job.ID, LastError: runErr.Error()})
+		return true, w.q.FailJob(finalize, db.FailJobParams{ID: job.ID, LastError: runErr.Error()})
 	}
-	return true, w.q.RetryJob(ctx, db.RetryJobParams{
+	return true, w.q.RetryJob(finalize, db.RetryJobParams{
 		ID: job.ID, LastError: runErr.Error(), DelaySeconds: backoffSeconds(job.Attempts),
 	})
 }

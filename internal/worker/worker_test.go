@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,5 +141,65 @@ func TestWorkerUnknownKindFails(t *testing.T) {
 	got, _ := q.GetJob(context.Background(), job.ID)
 	if got.Status != "failed" || got.LastError == "" {
 		t.Fatalf("unknown kind job = %s/%q", got.Status, got.LastError)
+	}
+}
+
+func TestWorkerShutdownRequeuesWithoutBackoff(t *testing.T) {
+	started := make(chan struct{})
+	w, q := testWorker(t, map[string]Handler{
+		"slow": func(ctx context.Context, _ json.RawMessage) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	job := enqueue(t, q, "slow", 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		processed bool
+		err       error
+	}
+	done := make(chan result, 1)
+	go func() {
+		processed, err := w.ProcessOne(ctx)
+		done <- result{processed: processed, err: err}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	cancel()
+
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ProcessOne did not return after shutdown")
+	}
+	if !got.processed || got.err != nil {
+		t.Fatalf("ProcessOne = %v, %v, want true/nil", got.processed, got.err)
+	}
+
+	row, err := q.GetJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if row.Status != "pending" {
+		t.Fatalf("status = %q, want pending", row.Status)
+	}
+	if row.Attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", row.Attempts)
+	}
+	// A shutdown requeue applies no backoff; the 1s tolerance only absorbs
+	// clock skew between this process and the database.
+	if !row.RunAt.Valid || row.RunAt.Time.After(time.Now().Add(time.Second)) {
+		t.Fatalf("run_at = %v, want now (no backoff)", row.RunAt)
+	}
+	if !strings.Contains(row.LastError, "worker stopped") {
+		t.Fatalf("last_error = %q, want shutdown marker", row.LastError)
 	}
 }
