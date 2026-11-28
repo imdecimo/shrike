@@ -1,0 +1,239 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/decimo/awd-arena/internal/auth"
+	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/awd-arena/internal/store/db"
+	"github.com/decimo/awd-arena/internal/store/storetest"
+)
+
+func TestSetupConcurrentOnlyOneAdmin(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	var wg sync.WaitGroup
+	codes := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, _ := json.Marshal(map[string]string{
+				"token": "setup-token", "username": "admin", "password": "a-long-password",
+			})
+			req := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			codes <- rec.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+
+	created, conflict := 0, 0
+	for code := range codes {
+		switch code {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+			conflict++
+		default:
+			t.Fatalf("unexpected status %d", code)
+		}
+	}
+	if created != 1 || conflict != 1 {
+		t.Fatalf("created=%d conflict=%d, want 1/1", created, conflict)
+	}
+	if n, err := q.CountPlatformAdmins(context.Background()); err != nil || n != 1 {
+		t.Fatalf("admin count = %d, %v", n, err)
+	}
+}
+
+func TestSetupRequiresTokenAndStopsAfterComplete(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	rec := postJSON(t, h, "/api/setup", map[string]string{
+		"token": "wrong", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("wrong token status = %d, want 403", rec.Code)
+	}
+
+	rec = postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "admin2", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second setup status = %d, want 409", rec.Code)
+	}
+}
+
+func TestSetupStatusReportsNeedsSetup(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	rec := getJSON(t, h, "/api/setup/status")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status code = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNeedsSetup(t, rec); got != true {
+		t.Fatalf("needs_setup = %v, want true", got)
+	}
+
+	rec = postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = getJSON(t, h, "/api/setup/status")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status code = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNeedsSetup(t, rec); got != false {
+		t.Fatalf("needs_setup = %v, want false", got)
+	}
+}
+
+func TestSetupCreatesPlatformAdminWithAudit(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	rec := postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "  root  ", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		User struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+			Role     string `json:"role"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body.User.Username != "root" || body.User.Role != "platform_admin" {
+		t.Fatalf("response user = %+v, want trimmed root/platform_admin", body.User)
+	}
+
+	user, err := q.GetUserByID(ctx, body.User.ID)
+	if err != nil {
+		t.Fatalf("GetUserByID: %v", err)
+	}
+	if user.GlobalRole != "platform_admin" {
+		t.Fatalf("global role = %q, want platform_admin", user.GlobalRole)
+	}
+	ok, err := auth.VerifyPassword(user.PasswordHash, "a-long-password")
+	if err != nil || !ok {
+		t.Fatalf("stored password hash does not verify: %v", err)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM audit_logs WHERE action = 'platform.setup' AND target_type = 'user' AND actor_user_id = $1`,
+		user.ID,
+	).Scan(&audits); err != nil {
+		t.Fatalf("audit count: %v", err)
+	}
+	if audits != 1 {
+		t.Fatalf("platform.setup audit rows = %d, want 1", audits)
+	}
+}
+
+func TestSetupRejectsEmptyConfiguredToken(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q})
+
+	rec := postJSON(t, h, "/api/setup", map[string]string{
+		"token": "", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "invalid_token" {
+		t.Fatalf("empty configured token: status = %d code = %s body = %s", rec.Code, errorCode(t, rec), rec.Body.String())
+	}
+	if n, err := q.CountPlatformAdmins(ctx); err != nil || n != 0 {
+		t.Fatalf("admin count = %d, %v", n, err)
+	}
+}
+
+func TestSetupRejectsTakenUsername(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{
+		AppEnv: "development", AdminBootstrapToken: "setup-token",
+	}, Pool: pool, Queries: q})
+
+	hash, _ := auth.HashPassword("a-long-password")
+	if _, err := q.CreateUser(ctx, db.CreateUserParams{
+		Username: "admin", PasswordHash: hash, GlobalRole: "user",
+	}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	rec := postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "admin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusConflict || errorCode(t, rec) != "username_taken" {
+		t.Fatalf("taken username: status = %d code = %s body = %s", rec.Code, errorCode(t, rec), rec.Body.String())
+	}
+	if n, err := q.CountPlatformAdmins(ctx); err != nil || n != 0 {
+		t.Fatalf("admin count = %d, %v", n, err)
+	}
+	rec = postJSON(t, h, "/api/setup", map[string]string{
+		"token": "setup-token", "username": "root", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("retry status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func getJSON(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func decodeNeedsSetup(t *testing.T, rec *httptest.ResponseRecorder) bool {
+	t.Helper()
+	var body struct {
+		NeedsSetup bool `json:"needs_setup"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	return body.NeedsSetup
+}

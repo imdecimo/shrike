@@ -51,6 +51,9 @@ func New(deps Deps) http.Handler {
 			writeJSON(w, http.StatusOK, map[string]string{"version": "m0"})
 		})
 
+		r.Get("/setup/status", h.setupStatus)
+		r.Post("/setup", h.setup)
+
 		r.Get("/auth/me", h.requireSession(h.me))
 		r.Post("/auth/register", h.register)
 		r.Post("/auth/password", h.requireSession(h.changePassword))

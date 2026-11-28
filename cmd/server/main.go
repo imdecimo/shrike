@@ -40,6 +40,16 @@ func main() {
 
 	queries := db.New(pool)
 
+	adminCount, err := queries.CountPlatformAdmins(context.Background())
+	if err != nil {
+		logger.Error("count platform admins failed", "error", err)
+		os.Exit(1)
+	}
+	if adminCount == 0 && cfg.AdminBootstrapToken == "" {
+		logger.Error("platform has no admin; set ADMIN_BOOTSTRAP_TOKEN to complete setup")
+		os.Exit(1)
+	}
+
 	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool, Queries: queries})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
