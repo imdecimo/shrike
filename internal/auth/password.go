@@ -16,6 +16,13 @@ const (
 	argonThreads = 2
 	argonKeyLen  = 32
 	argonSaltLen = 16
+
+	argonMaxTime    = 10
+	argonMaxThreads = 64
+	argonMinMemory  = 8 // KiB，与 argon2 的最小内存要求一致
+	argonMaxMemory  = 256 * 1024
+	argonMinKeyLen  = 16
+	argonMaxKeyLen  = 64
 )
 
 func HashPassword(password string) (string, error) {
@@ -42,6 +49,14 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &timeCost, &threads); err != nil {
 		return false, fmt.Errorf("invalid argon2id parameters: %w", err)
 	}
+	// 哈希串可能来自被篡改或损坏的数据库行：越界参数会让 argon2.IDKey panic、
+	// 长期阻塞或申请巨量内存，必须在调用前拒绝。
+	if timeCost < 1 || timeCost > argonMaxTime ||
+		threads < 1 || threads > argonMaxThreads ||
+		memory < argonMinMemory || memory > argonMaxMemory ||
+		memory < 8*uint32(threads) {
+		return false, fmt.Errorf("argon2id parameters out of range: m=%d,t=%d,p=%d", memory, timeCost, threads)
+	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil {
 		return false, fmt.Errorf("invalid salt: %w", err)
@@ -49,6 +64,9 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil {
 		return false, fmt.Errorf("invalid key: %w", err)
+	}
+	if len(want) < argonMinKeyLen || len(want) > argonMaxKeyLen {
+		return false, fmt.Errorf("argon2id key length out of range: %d", len(want))
 	}
 	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
