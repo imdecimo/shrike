@@ -6,6 +6,7 @@ services:
       APP_ENV: production
       HTTP_ADDR: :8080
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      PUBLIC_HOST: ${PUBLIC_HOST:-${PUBLIC_DOMAIN}}
       DATABASE_URL: postgres://shrike:${POSTGRES_PASSWORD}@postgres:5432/shrike?sslmode=disable
       SECRET_KEY: ${SECRET_KEY}
       ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN}
