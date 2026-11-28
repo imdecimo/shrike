@@ -51,20 +51,18 @@ func TestM2TablesAndDefaults(t *testing.T) {
 	if status != "pending" || hostPort.Valid {
 		t.Fatalf("gamebox defaults = %q/%v, want pending/null", status, hostPort)
 	}
-	if _, err := pool.Exec(ctx,
+	_, err := pool.Exec(ctx,
 		`INSERT INTO gameboxes (event_id, team_id, target_id) VALUES ($1,$2,$3)`,
-		eventID, teamID, targetID); err == nil {
-		t.Fatalf("duplicate gamebox should violate unique(event_id,team_id,target_id)")
-	}
+		eventID, teamID, targetID)
+	requirePgError(t, err, "23505", "gameboxes_event_id_team_id_target_id_key")
 
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO port_allocations (port, event_id, gamebox_id) VALUES (45555, $1, NULL)`, eventID); err != nil {
 		t.Fatalf("insert port allocation: %v", err)
 	}
-	if _, err := pool.Exec(ctx,
-		`INSERT INTO port_allocations (port, event_id, gamebox_id) VALUES (45555, $1, NULL)`, eventID); err == nil {
-		t.Fatalf("duplicate port should violate primary key")
-	}
+	_, err = pool.Exec(ctx,
+		`INSERT INTO port_allocations (port, event_id, gamebox_id) VALUES (45555, $1, NULL)`, eventID)
+	requirePgError(t, err, "23505", "port_allocations_pkey")
 
 	var jobStatus string
 	var attempts int32
