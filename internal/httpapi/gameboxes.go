@@ -1,0 +1,159 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/gamebox"
+)
+
+type gameboxesResponse struct {
+	Gameboxes []gamebox.GameboxView `json:"gameboxes"`
+	Counts    map[string]int        `json:"counts"`
+}
+
+func gameboxIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_id", "实例 ID 不合法")
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handlers) listGameboxes(w http.ResponseWriter, r *http.Request) {
+	eventID, ok := eventIDParam(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireEventRole(w, r, eventID, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
+		return
+	}
+	if h.gameboxes == nil {
+		h.log.Error("gamebox service not configured")
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	boxes, err := h.gameboxes.List(r.Context(), eventID)
+	if err != nil {
+		h.log.Error("list gameboxes failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	counts := map[string]int{"pending": 0, "creating": 0, "running": 0, "stopped": 0, "error": 0, "removed": 0}
+	for _, box := range boxes {
+		counts[box.Status]++
+	}
+	writeJSON(w, http.StatusOK, gameboxesResponse{Gameboxes: boxes, Counts: counts})
+}
+
+func (h *Handlers) provisionGameboxes(w http.ResponseWriter, r *http.Request) {
+	eventID, ok := eventIDParam(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireEventRole(w, r, eventID, eventRolePlatformRoot, eventRoleAdmin) {
+		return
+	}
+	ev, err := h.q.GetEvent(r.Context(), eventID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "event_not_found", "赛事不存在")
+			return
+		}
+		h.log.Error("get event failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if !gamebox.CanProvision(event.Status(ev.Status)) {
+		writeError(w, http.StatusConflict, "event_not_provisionable", "当前赛事状态不能拉起靶机")
+		return
+	}
+	job, err := gamebox.EnqueueProvision(r.Context(), h.q, eventID)
+	if err != nil {
+		h.log.Error("enqueue provision job failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	su, _ := sessionFrom(r.Context())
+	h.auditEvent(r, &su.UserID, eventID, "gamebox.provision_requested", map[string]any{"job_id": job.ID})
+	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "status": "queued"})
+}
+
+func (h *Handlers) reconcileGameboxes(w http.ResponseWriter, r *http.Request) {
+	eventID, ok := eventIDParam(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireEventRole(w, r, eventID, eventRolePlatformRoot, eventRoleAdmin) {
+		return
+	}
+	if h.gameboxes == nil {
+		h.log.Error("gamebox service not configured")
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	report, err := h.gameboxes.ReconcileEvent(r.Context(), eventID)
+	if err != nil {
+		h.log.Error("reconcile gameboxes failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	su, _ := sessionFrom(r.Context())
+	h.auditEvent(r, &su.UserID, eventID, "gamebox.reconciled", map[string]any{
+		"checked": report.Checked, "missing": report.Missing, "errors": report.Errors,
+		"orphans": len(report.Orphans),
+	})
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
+	gameboxID, ok := gameboxIDParam(w, r)
+	if !ok {
+		return
+	}
+	if h.gameboxes == nil {
+		h.log.Error("gamebox service not configured")
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	gb, err := h.q.GetGamebox(r.Context(), gameboxID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "gamebox_not_found", "实例不存在")
+			return
+		}
+		h.log.Error("get gamebox failed", "gamebox_id", gameboxID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if !h.requireEventRole(w, r, gb.EventID, eventRolePlatformRoot, eventRoleAdmin) {
+		return
+	}
+	result, err := h.gameboxes.Reset(r.Context(), gameboxID)
+	switch {
+	case errors.Is(err, gamebox.ErrBusy):
+		writeError(w, http.StatusConflict, "gamebox_busy", "实例正在创建或重置，请稍后再试")
+		return
+	case errors.Is(err, gamebox.ErrEventState):
+		writeError(w, http.StatusConflict, "event_not_resettable", "当前赛事状态不能重置实例")
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusNotFound, "gamebox_not_found", "实例不存在")
+		return
+	case err != nil:
+		h.log.Error("reset gamebox failed", "gamebox_id", gameboxID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	su, _ := sessionFrom(r.Context())
+	h.auditEvent(r, &su.UserID, gb.EventID, "gamebox.reset_requested", map[string]any{
+		"gamebox_id": gameboxID, "port_changed": result.PortChanged, "host_port": result.HostPort,
+	})
+	writeJSON(w, http.StatusOK, result)
+}
