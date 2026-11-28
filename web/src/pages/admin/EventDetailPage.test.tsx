@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Event } from '@/lib/types'
+import type { Event, Target } from '@/lib/types'
 import { EventDetailPage } from './EventDetailPage'
 
 afterEach(() => {
@@ -44,6 +44,33 @@ function sampleEvent(overrides: Partial<Event> = {}): Event {
     public_scoreboard: true,
     screen_token: 'token',
     created_by: 1,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function sampleTarget(overrides: Partial<Target> = {}): Target {
+  return {
+    id: 7,
+    event_id: 1,
+    name: 'web',
+    description: '',
+    image: 'nginx:1.27',
+    internal_port: 8080,
+    env: {},
+    flag_delivery: 'file',
+    flag_file_path: '/flag',
+    checker_type: 'script',
+    checker_path: 'web/check.sh',
+    checker_config: {},
+    cpu_limit: 0.5,
+    memory_mb: 256,
+    pids_limit: 128,
+    attack_points: 50,
+    defense_points: null,
+    enabled: true,
+    order_index: 0,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -296,6 +323,26 @@ describe('EventDetailPage', () => {
 
     expect(await screen.findByRole('heading', { name: '夏季赛' })).toBeInTheDocument()
     expect(screen.queryByText('全部通过')).not.toBeInTheDocument()
+  })
+
+  it('mounts the targets panel on the targets tab', async () => {
+    stubFetch((url, init) => {
+      if (url === '/api/admin/events/1' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(sampleEvent())
+      }
+      if (url === '/api/admin/events/1/targets' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ targets: [sampleTarget()] })
+      }
+      return undefined
+    })
+
+    renderDetailPage()
+
+    fireEvent.click(await screen.findByRole('tab', { name: '靶机' }))
+
+    expect(await screen.findByText('nginx:1.27')).toBeInTheDocument()
+    expect(screen.getByText('web/check.sh')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '添加靶机' })).toBeInTheDocument()
   })
 
   it('explains a missing event', async () => {
