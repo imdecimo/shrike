@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 
@@ -99,6 +100,17 @@ func (h *Handlers) importTeams(w http.ResponseWriter, r *http.Request) {
 // are 400 with the offending fields; an oversized body is 413; anything else is
 // an internal failure, logged without the CSV contents or any password.
 func (h *Handlers) writeImportError(w http.ResponseWriter, eventID int64, err error) {
+	var tooMany *team.TooManyAccountsError
+	if errors.As(err, &tooMany) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": map[string]string{
+				"code":    "too_many_accounts",
+				"message": fmt.Sprintf("单次最多导入 %d 个账号，本次 %d 个，请分批导入", tooMany.Limit, tooMany.Accounts),
+			},
+			"limit": tooMany.Limit,
+		})
+		return
+	}
 	var validation *team.ValidationError
 	if errors.As(err, &validation) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{

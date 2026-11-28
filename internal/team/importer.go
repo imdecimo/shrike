@@ -19,9 +19,16 @@ import (
 )
 
 const (
-	// MaxImportRows caps one CSV batch. The whole batch is one transaction, so
-	// this also bounds the work a single request can hold open.
+	// MaxImportRows caps one CSV batch by row count. Rows may reference existing
+	// accounts, so this is a sheet-format limit, not a bound on request work;
+	// MaxImportAccounts is the work bound.
 	MaxImportRows = 500
+
+	// MaxImportAccounts caps unique usernames per batch. Every new account costs
+	// one argon2id hash (64 MiB, t=3, roughly 30–50 ms), so 200 accounts stay
+	// inside the router's 30 s request deadline with margin on a slow host,
+	// while batches of thousands would cancel mid-hash and roll back.
+	MaxImportAccounts = 200
 
 	maxAffiliationRunes = 128
 
@@ -57,6 +64,19 @@ func (e *ValidationError) Error() string {
 		return fmt.Sprintf("第 %d 行 %s：%s", first.Row, first.Field, first.Message)
 	}
 	return fmt.Sprintf("%s：%s", first.Field, first.Message)
+}
+
+// TooManyAccountsError reports a batch with more unique usernames than
+// MaxImportAccounts. It is detected before any password hashing or database
+// write, because hashing one account per argon2id call is what makes an
+// oversized batch exceed the request deadline.
+type TooManyAccountsError struct {
+	Accounts int
+	Limit    int
+}
+
+func (e *TooManyAccountsError) Error() string {
+	return fmt.Sprintf("单次最多导入 %d 个账号，本次 %d 个", e.Limit, e.Accounts)
 }
 
 // ImportRow is one parsed CSV record: a team with a captain and optional
@@ -141,11 +161,34 @@ func ParseCSV(r io.Reader, maxTeamSize int) ([]ImportRow, error) {
 	if len(rows) == 0 && len(errs) == 0 {
 		errs = append(errs, FieldError{Row: 1, Field: "rows", Message: "CSV 中没有可导入的队伍"})
 	}
+	// Account count is checked before row semantics so an oversized sheet is
+	// rejected with one clear reason; it is also the check that keeps the later
+	// argon2 hashing inside the request deadline.
+	if len(errs) == 0 {
+		if n := countImportAccounts(rows); n > MaxImportAccounts {
+			return nil, &TooManyAccountsError{Accounts: n, Limit: MaxImportAccounts}
+		}
+	}
 	errs = append(errs, validateImportRows(rows, maxTeamSize)...)
 	if len(errs) > 0 {
 		return nil, &ValidationError{FieldErrors: errs}
 	}
 	return rows, nil
+}
+
+// countImportAccounts counts unique usernames in the batch, case-insensitively
+// to match CITEXT.
+func countImportAccounts(rows []ImportRow) int {
+	seen := make(map[string]struct{}, len(rows)*2)
+	for _, row := range rows {
+		for _, username := range row.usernames() {
+			if username == "" {
+				continue
+			}
+			seen[strings.ToLower(username)] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 func importHeaderError() error {
@@ -314,7 +357,11 @@ func Import(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, eventID int6
 			Row: 0, Field: "rows", Message: fmt.Sprintf("单次最多导入 %d 支队伍", MaxImportRows),
 		}}}
 	}
-	// Validate before opening the transaction: a malformed batch never writes.
+	// Validate before opening the transaction: a malformed batch never writes,
+	// and the account cap is what keeps hashing inside the request deadline.
+	if n := countImportAccounts(rows); n > MaxImportAccounts {
+		return ImportResult{}, &TooManyAccountsError{Accounts: n, Limit: MaxImportAccounts}
+	}
 	if errs := validateImportRows(rows, maxTeamSize); len(errs) > 0 {
 		return ImportResult{}, &ValidationError{FieldErrors: errs}
 	}

@@ -5,10 +5,12 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,6 +24,7 @@ type importErrorJSON struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
+	Limit  int `json:"limit"`
 	Fields []struct {
 		Row     int    `json:"row"`
 		Field   string `json:"field"`
@@ -343,6 +346,48 @@ func TestImportTeamsHTTPGuards(t *testing.T) {
 	}
 	if code := errorCode(t, rec); code != "event_not_found" {
 		t.Fatalf("missing event code = %q, want event_not_found", code)
+	}
+}
+
+func TestImportTeamsHTTPAccountLimit(t *testing.T) {
+	pool, q, h := newEventTestServer(t)
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	ev := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{"name": "Limit Cup"})
+
+	// 201 unique usernames is under the 500-row cap but over the account cap;
+	// the request must be rejected before the argon2 work starts.
+	var b strings.Builder
+	b.WriteString(importCSVHeader)
+	for i := 0; i <= 200; i++ {
+		fmt.Fprintf(&b, "Team %03d,CS,user%03d,\n", i, i)
+	}
+	usersBefore := countUsers(t, pool)
+	start := time.Now()
+	rec := postCSV(t, h, importPath(ev.ID), rootToken, rootCSRF, "text/csv", b.String())
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("account-limit status = %d, want 400 (body = %s)", rec.Code, rec.Body.String())
+	}
+	body := decodeImportError(t, rec)
+	if body.Error.Code != "too_many_accounts" {
+		t.Fatalf("error code = %q, want too_many_accounts", body.Error.Code)
+	}
+	if body.Limit != 200 {
+		t.Fatalf("limit = %d, want 200", body.Limit)
+	}
+	if !strings.Contains(body.Error.Message, "200") {
+		t.Fatalf("message = %q, want the 200-account limit", body.Error.Message)
+	}
+	// Hashing 201 accounts takes seconds; rejection is immediate.
+	if elapsed > 5*time.Second {
+		t.Fatalf("rejection took %v, want no hashing", elapsed)
+	}
+	if got := countEventTeams(t, pool, ev.ID); got != 0 {
+		t.Fatalf("teams = %d, want 0", got)
+	}
+	if got := countUsers(t, pool); got != usersBefore {
+		t.Fatalf("users = %d, want %d", got, usersBefore)
 	}
 }
 

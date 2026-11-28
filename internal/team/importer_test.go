@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -208,6 +209,78 @@ func TestImportParseCSVRowLimit(t *testing.T) {
 		t.Fatalf("rows = %d, want nil", len(rows))
 	}
 	requireValidationError(t, err, MaxImportRows+2, "rows")
+}
+
+// importAccountsCSV builds one row per username, each with its own team.
+func importAccountsCSV(n int) string {
+	var b strings.Builder
+	b.WriteString("team_name,affiliation,captain_username,member_usernames\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "Team %03d,CS,user%03d,\n", i, i)
+	}
+	return b.String()
+}
+
+func TestImportParseCSVAccountLimit(t *testing.T) {
+	// The documented 500-row cap alone does not bound request work (rows may
+	// reuse existing accounts); the 200-account cap does. It must trip before
+	// any argon2 hashing or database access.
+	rows, err := ParseCSV(strings.NewReader(importAccountsCSV(MaxImportAccounts)), 4)
+	if err != nil {
+		t.Fatalf("ParseCSV at account limit: %v", err)
+	}
+	if len(rows) != MaxImportAccounts {
+		t.Fatalf("rows = %d, want %d", len(rows), MaxImportAccounts)
+	}
+
+	rows, err = ParseCSV(strings.NewReader(importAccountsCSV(MaxImportAccounts+1)), 4)
+	if rows != nil {
+		t.Fatalf("rows = %d, want nil", len(rows))
+	}
+	var tooMany *TooManyAccountsError
+	if !errors.As(err, &tooMany) {
+		t.Fatalf("error = %v (%T), want *TooManyAccountsError", err, err)
+	}
+	if tooMany.Limit != MaxImportAccounts || tooMany.Accounts != MaxImportAccounts+1 {
+		t.Fatalf("error = %+v, want limit %d accounts %d", tooMany, MaxImportAccounts, MaxImportAccounts+1)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprint(MaxImportAccounts)) {
+		t.Fatalf("message %q does not state the limit", err)
+	}
+}
+
+func TestImportRejectsTooManyAccountsBeforeWriting(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	eventID := importTestEvent(t, pool, "Import Cup")
+	usersBefore := countRows(t, pool, `SELECT count(*) FROM users`)
+
+	// Rows built by hand skip ParseCSV, so Import must enforce the cap itself
+	// before hashing anything.
+	rows := make([]ImportRow, 0, MaxImportAccounts+1)
+	for i := 0; i <= MaxImportAccounts; i++ {
+		rows = append(rows, ImportRow{
+			Line: i + 2, TeamName: fmt.Sprintf("Team %03d", i), Captain: fmt.Sprintf("user%03d", i),
+		})
+	}
+	start := time.Now()
+	_, err := Import(ctx, pool, q, eventID, rows, 4)
+	elapsed := time.Since(start)
+	var tooMany *TooManyAccountsError
+	if !errors.As(err, &tooMany) {
+		t.Fatalf("error = %v (%T), want *TooManyAccountsError", err, err)
+	}
+	// 201 argon2id hashes would take seconds; the rejection must never get there.
+	if elapsed > 2*time.Second {
+		t.Fatalf("rejection took %v, want no hashing", elapsed)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM users`); got != usersBefore {
+		t.Fatalf("users = %d, want %d", got, usersBefore)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM teams WHERE event_id=$1`, eventID); got != 0 {
+		t.Fatalf("teams = %d, want 0", got)
+	}
 }
 
 func TestImportCredentialsCSV(t *testing.T) {
