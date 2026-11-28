@@ -13,7 +13,7 @@ export function Root() {
             Shrike
           </Link>
           <nav className="flex items-center gap-5 text-sm">
-            <Link to="/admin" className={navLinkClass}>
+            <Link to="/admin" activeOptions={{ exact: true }} className={navLinkClass}>
               控制台
             </Link>
             <Link to="/admin/events" className={navLinkClass}>

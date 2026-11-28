@@ -2,6 +2,10 @@ export type EventStatus =
   | 'draft' | 'preflight' | 'registration' | 'ready'
   | 'running' | 'paused' | 'finished' | 'archived'
 
+export type EventAction =
+  | 'preflight' | 'open_registration' | 'ready' | 'start'
+  | 'pause' | 'resume' | 'finish' | 'archive' | 'revert_draft'
+
 export type EventRules = {
   attack_points: number
   defense_points: number
@@ -74,4 +78,4 @@ export type StaffMember = { user_id: number; username: string; role: 'admin' | '
 
 export type PreflightCheck = { name: string; ok: boolean; message: string; warning?: boolean }
 export type PreflightReport = { ok: boolean; checks: PreflightCheck[] }
-export type FieldError = { field: string; message: string }
+export type FieldError = { field: string; message: string; row?: number }

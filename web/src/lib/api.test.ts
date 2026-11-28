@@ -164,4 +164,16 @@ describe('api client', () => {
       apiText('/admin/events/1/teams/import', { method: 'POST', body: 'x' }),
     ).rejects.toMatchObject({ status: 400, code: 'invalid_csv' })
   })
+
+  it('resolves undefined for a 204 response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+
+    await expect(api('/admin/events/1', { method: 'DELETE' })).resolves.toBeUndefined()
+  })
+
+  it('returns empty text for a 204 response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+
+    await expect(apiText('/admin/events/1', { method: 'DELETE' })).resolves.toBe('')
+  })
 })

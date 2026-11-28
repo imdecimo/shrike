@@ -8,5 +8,5 @@ export const targetsApi = {
   update: (eventId: number, id: number, body: unknown) =>
     api<Target>(`/admin/events/${eventId}/targets/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (eventId: number, id: number) =>
-    api<{ id: number }>(`/admin/events/${eventId}/targets/${id}`, { method: 'DELETE' }),
+    api<void>(`/admin/events/${eventId}/targets/${id}`, { method: 'DELETE' }),
 }

@@ -8,5 +8,5 @@ export const staffApi = {
       method: 'POST', body: JSON.stringify({ username, role }),
     }),
   remove: (eventId: number, userId: number) =>
-    api<{ status: string }>(`/admin/events/${eventId}/staff/${userId}`, { method: 'DELETE' }),
+    api<void>(`/admin/events/${eventId}/staff/${userId}`, { method: 'DELETE' }),
 }
