@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/awd-arena/internal/auth"
 	"github.com/decimo/awd-arena/internal/config"
 	"github.com/decimo/awd-arena/internal/store/db"
 )
@@ -21,6 +22,9 @@ type Handlers struct {
 	log  *slog.Logger
 	pool *pgxpool.Pool
 	q    *db.Queries
+
+	loginLimiter *keyedLimiter
+	dummyHash    string
 }
 
 func newHandlers(deps Deps) *Handlers {
@@ -28,7 +32,15 @@ func newHandlers(deps Deps) *Handlers {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handlers{cfg: deps.Cfg, log: logger, pool: deps.Pool, q: deps.Queries}
+	// 未知用户的登录也要付出一次 argon2 校验的代价，否则响应时间会泄露账号是否存在。
+	dummy, err := auth.HashPassword("dummy-password-for-timing-equalization")
+	if err != nil {
+		logger.Error("dummy password hash for login timing equalization failed", "error", err)
+	}
+	return &Handlers{
+		cfg: deps.Cfg, log: logger, pool: deps.Pool, q: deps.Queries,
+		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
+	}
 }
 
 type SessionUser struct {
