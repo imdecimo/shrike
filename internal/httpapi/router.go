@@ -88,6 +88,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{id}/staff", h.requireAdmin(h.addEventStaff))
 			r.Delete("/events/{id}/staff/{userID}", h.requireAdmin(h.removeEventStaff))
 			r.Get("/events/{id}/teams", h.requireSession(h.listEventTeams))
+			r.Post("/events/{id}/teams/import", h.requireSession(h.importTeams))
 			r.Patch("/events/{id}/teams/{teamID}", h.requireSession(h.updateTeamStatus))
 		})
 	})
