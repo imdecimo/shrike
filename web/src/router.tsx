@@ -3,6 +3,7 @@ import { Root } from './components/AppShell'
 import { ErrorState } from './components/ErrorState'
 import { useMe, useSetupStatus } from './lib/auth'
 import { AdminPage } from './pages/AdminPage'
+import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
 import { SetupPage } from './pages/SetupPage'
 
@@ -59,14 +60,11 @@ const adminRoute = createRoute({
   component: AdminPage,
 })
 
-function AdminEventsShell() {
-  return (
-    <section className="space-y-2">
-      <h1 className="text-2xl font-semibold">赛事</h1>
-      <p className="text-sm text-slate-400">赛事列表即将上线。</p>
-    </section>
-  )
-}
+const adminEventsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events',
+  component: EventsPage,
+})
 
 function AdminEventDetailShell() {
   const { eventId } = adminEventDetailRoute.useParams()
@@ -77,12 +75,6 @@ function AdminEventDetailShell() {
     </section>
   )
 }
-
-const adminEventsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/admin/events',
-  component: AdminEventsShell,
-})
 
 const adminEventDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
