@@ -274,6 +274,15 @@ func (q *Queries) ListGameboxesWithNames(ctx context.Context, eventID int64) ([]
 	return items, nil
 }
 
+const markGameboxStopped = `-- name: MarkGameboxStopped :exec
+UPDATE gameboxes SET status='stopped', updated_at=now() WHERE id=$1
+`
+
+func (q *Queries) MarkGameboxStopped(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, markGameboxStopped, id)
+	return err
+}
+
 const setGameboxError = `-- name: SetGameboxError :exec
 UPDATE gameboxes SET status='error', last_error=$2, updated_at=now() WHERE id=$1
 `

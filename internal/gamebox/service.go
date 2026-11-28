@@ -66,6 +66,7 @@ type Service struct {
 	log         *slog.Logger
 	concurrency int
 	locks       sync.Map
+	resetLocks  sync.Map
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -478,6 +479,20 @@ func (s *Service) lockEvent(eventID int64) func() {
 	return m.Unlock
 }
 
+// tryLockReset guards a single gamebox reset against a second reset started at
+// the same time. The DB claim rejects a row that is already status=creating,
+// but the first reset can finish before the second one reaches the database;
+// by then the row is running again and the claim would succeed. This guard
+// fails the loser immediately instead of causing a second needless recreate.
+func (s *Service) tryLockReset(gameboxID int64) (func(), bool) {
+	v, _ := s.resetLocks.LoadOrStore(gameboxID, &sync.Mutex{})
+	m := v.(*sync.Mutex)
+	if !m.TryLock() {
+		return nil, false
+	}
+	return m.Unlock, true
+}
+
 func int32From(v pgtype.Int4) int32 {
 	if v.Valid {
 		return v.Int32
@@ -517,6 +532,417 @@ func EnqueueProvision(ctx context.Context, q *db.Queries, eventID int64) (db.Job
 	return q.EnqueueJob(ctx, db.EnqueueJobParams{
 		Kind: JobKindProvision, Payload: payload,
 		RunAt:       pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+		MaxAttempts: 3,
+	})
+}
+
+type ResetResult struct {
+	GameboxID   int64  `json:"gamebox_id"`
+	ContainerID string `json:"container_id"`
+	HostPort    int32  `json:"host_port"`
+	PortChanged bool   `json:"port_changed"`
+	OldPort     *int32 `json:"old_port,omitempty"`
+}
+
+func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, error) {
+	unlockReset, ok := s.tryLockReset(gameboxID)
+	if !ok {
+		return ResetResult{}, ErrBusy
+	}
+	defer unlockReset()
+
+	gb, err := s.q.GetGamebox(ctx, gameboxID)
+	if err != nil {
+		return ResetResult{}, err
+	}
+	ev, err := s.q.GetEvent(ctx, gb.EventID)
+	if err != nil {
+		return ResetResult{}, err
+	}
+	if !CanReset(event.Status(ev.Status)) {
+		return ResetResult{}, fmt.Errorf("%w: %s", ErrEventState, ev.Status)
+	}
+
+	// Claim the row before taking the event lock: a second concurrent reset
+	// must see status=creating and fail with ErrBusy instead of queueing.
+	claimed, err := s.q.BeginGameboxReset(ctx, gameboxID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ResetResult{}, ErrBusy
+	}
+	if err != nil {
+		return ResetResult{}, err
+	}
+
+	unlock := s.lockEvent(claimed.EventID)
+	defer unlock()
+
+	ev, err = s.q.GetEvent(ctx, claimed.EventID)
+	if err != nil {
+		return ResetResult{}, err
+	}
+	if !CanReset(event.Status(ev.Status)) {
+		return ResetResult{}, fmt.Errorf("%w: %s", ErrEventState, ev.Status)
+	}
+	current, err := s.q.GetGamebox(ctx, claimed.ID)
+	if err != nil {
+		return ResetResult{}, err
+	}
+	if current.Status == "removed" {
+		return ResetResult{}, ErrEventState
+	}
+	tg, err := s.q.GetTarget(ctx, claimed.TargetID)
+	if err != nil {
+		return ResetResult{}, err
+	}
+	oldPort := int32From(claimed.HostPort)
+	if claimed.ContainerID.Valid {
+		handle := Handle{ContainerID: claimed.ContainerID.String, InternalPort: tg.InternalPort, HostPort: oldPort}
+		if err := s.rt.Stop(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
+			s.failGamebox(gameboxID, err)
+			return ResetResult{}, err
+		}
+		if err := s.rt.Remove(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
+			s.failGamebox(gameboxID, err)
+			return ResetResult{}, err
+		}
+	}
+
+	network, err := s.rt.EnsureNetwork(ctx, claimed.EventID)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	if _, err := s.rt.EnsureImage(ctx, tg.Image); err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	port, _, err := s.ensurePort(ctx, claimed)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	portChanged := oldPort > 0 && port != oldPort
+	spec, err := buildSpec(claimed, tg, network, port)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	handle, err := s.rt.Create(ctx, spec)
+	if err != nil && isPortConflict(err) {
+		newPort, allocErr := s.reallocatePort(ctx, claimed)
+		if allocErr == nil {
+			portChanged = true
+			spec.HostPort = newPort
+			handle, err = s.rt.Create(ctx, spec)
+		}
+	}
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	fctx, cancelFinalize := finalizeContext()
+	defer cancelFinalize()
+	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
+		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
+	}); err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	result := ResetResult{
+		GameboxID: claimed.ID, ContainerID: handle.ContainerID,
+		HostPort: handle.HostPort, PortChanged: portChanged,
+	}
+	if oldPort > 0 {
+		result.OldPort = &oldPort
+	}
+	s.audit(claimed.EventID, claimed.ID, "gamebox.reset", map[string]any{
+		"old_container_id": textFrom(claimed.ContainerID),
+		"new_container_id": handle.ContainerID,
+		"old_port":         oldPort,
+		"new_port":         handle.HostPort,
+		"port_changed":     portChanged,
+	})
+	return result, nil
+}
+
+type TeardownReport struct {
+	Checked int            `json:"checked"`
+	Stopped int            `json:"stopped"`
+	Removed int            `json:"removed"`
+	Failed  int            `json:"failed"`
+	Errors  []GameboxError `json:"errors,omitempty"`
+}
+
+func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (TeardownReport, error) {
+	unlock := s.lockEvent(eventID)
+	defer unlock()
+
+	var report TeardownReport
+	boxes, err := s.q.ListGameboxesByEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
+	for _, gb := range boxes {
+		report.Checked++
+		if gb.ContainerID.Valid {
+			handle := Handle{ContainerID: gb.ContainerID.String}
+			var opErr error
+			if remove {
+				opErr = s.rt.Remove(ctx, handle)
+			} else {
+				opErr = s.rt.Stop(ctx, handle)
+			}
+			if opErr != nil && !errors.Is(opErr, ErrNotFound) {
+				report.Failed++
+				report.Errors = append(report.Errors, GameboxError{
+					GameboxID: gb.ID, Error: opErr.Error(),
+				})
+				continue
+			}
+		}
+		if remove {
+			err := s.inTx(ctx, func(tx pgx.Tx) error {
+				q := db.New(tx)
+				if err := q.DeletePortAllocationsForGamebox(ctx, gb.ID); err != nil {
+					return err
+				}
+				return q.SetGameboxRemoved(ctx, gb.ID)
+			})
+			if err != nil {
+				report.Failed++
+				report.Errors = append(report.Errors, GameboxError{GameboxID: gb.ID, Error: err.Error()})
+				continue
+			}
+			report.Removed++
+			continue
+		}
+		if err := s.q.MarkGameboxStopped(ctx, gb.ID); err != nil {
+			report.Failed++
+			report.Errors = append(report.Errors, GameboxError{GameboxID: gb.ID, Error: err.Error()})
+			continue
+		}
+		report.Stopped++
+	}
+	if remove && report.Failed == 0 {
+		if err := s.rt.RemoveNetwork(ctx, eventID); err != nil {
+			s.log.Warn("remove event network failed", "event_id", eventID, "error", err)
+		}
+	}
+	if report.Failed > 0 {
+		return report, fmt.Errorf("gamebox: %d 个实例回收失败", report.Failed)
+	}
+	return report, nil
+}
+
+type PortMismatch struct {
+	GameboxID int64 `json:"gamebox_id"`
+	TargetID  int64 `json:"target_id"`
+	DBPort    int32 `json:"db_port"`
+	Actual    int32 `json:"actual_port"`
+}
+
+type ReconcileReport struct {
+	Checked        int            `json:"checked"`
+	Running        int            `json:"running"`
+	Stopped        int            `json:"stopped"`
+	Missing        int            `json:"missing"`
+	Errors         int            `json:"errors"`
+	Orphans        []string       `json:"orphans,omitempty"`
+	PortMismatches []PortMismatch `json:"port_mismatches,omitempty"`
+	Messages       []string       `json:"messages,omitempty"`
+}
+
+func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileReport, error) {
+	unlock := s.lockEvent(eventID)
+	defer unlock()
+
+	var report ReconcileReport
+	boxes, err := s.q.ListGameboxesWithContainersByEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
+	seen := make(map[string]bool, len(boxes))
+	for _, gb := range boxes {
+		report.Checked++
+		tg, err := s.q.GetTarget(ctx, gb.TargetID)
+		if err != nil {
+			report.Errors++
+			report.Messages = append(report.Messages, "读取靶机失败: "+err.Error())
+			continue
+		}
+		handle := Handle{
+			ContainerID: gb.ContainerID.String, InternalPort: tg.InternalPort,
+			HostPort: int32From(gb.HostPort),
+		}
+		st, err := s.rt.Inspect(ctx, handle)
+		if errors.Is(err, ErrNotFound) {
+			if err := s.q.SetGameboxError(ctx, db.SetGameboxErrorParams{
+				ID: gb.ID, LastError: "容器不存在",
+			}); err != nil {
+				report.Errors++
+			}
+			report.Missing++
+			continue
+		}
+		if err != nil {
+			report.Errors++
+			report.Messages = append(report.Messages, "检查容器失败: "+err.Error())
+			continue
+		}
+		seen[st.ContainerID] = true
+		if !st.Running {
+			if err := s.q.MarkGameboxStopped(ctx, gb.ID); err != nil {
+				report.Errors++
+			}
+			report.Stopped++
+			continue
+		}
+		if st.HostPort > 0 && st.HostPort != int32From(gb.HostPort) {
+			mismatch := PortMismatch{
+				GameboxID: gb.ID, TargetID: gb.TargetID,
+				DBPort: int32From(gb.HostPort), Actual: st.HostPort,
+			}
+			if err := s.reconcilePort(ctx, gb, st.HostPort); err != nil {
+				report.Errors++
+				report.Messages = append(report.Messages, "修复端口失败: "+err.Error())
+			} else {
+				report.PortMismatches = append(report.PortMismatches, mismatch)
+			}
+		}
+		if err := s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
+			ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
+		}); err != nil {
+			report.Errors++
+			continue
+		}
+		report.Running++
+	}
+
+	containers, err := s.rt.ListEventContainers(ctx, eventID)
+	if err == nil {
+		for _, c := range containers {
+			if !seen[c.ID] {
+				report.Orphans = append(report.Orphans, c.ID)
+			}
+		}
+	}
+
+	// A crash between BeginGameboxProvision/Reset and container creation leaves
+	// a row in "creating" with no container id. It cannot be inspected, so
+	// surface it as an error instead of letting it block future provisions.
+	all, err := s.q.ListGameboxesByEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
+	for _, gb := range all {
+		if gb.Status == "creating" && !gb.ContainerID.Valid {
+			if err := s.q.SetGameboxError(ctx, db.SetGameboxErrorParams{
+				ID: gb.ID, LastError: "创建中断，请重试",
+			}); err != nil {
+				report.Errors++
+				continue
+			}
+			report.Errors++
+			report.Messages = append(report.Messages, "实例 "+strconv.FormatInt(gb.ID, 10)+" 创建中断")
+		}
+	}
+	return report, nil
+}
+
+func (s *Service) ReconcileAll(ctx context.Context) (ReconcileReport, error) {
+	var total ReconcileReport
+	events, err := s.q.ListEvents(ctx)
+	if err != nil {
+		return total, err
+	}
+	for _, ev := range events {
+		switch event.Status(ev.Status) {
+		case event.StatusReady, event.StatusRunning, event.StatusPaused, event.StatusFinished:
+		default:
+			continue
+		}
+		report, err := s.ReconcileEvent(ctx, ev.ID)
+		if err != nil {
+			total.Errors++
+			total.Messages = append(total.Messages, "赛事 "+strconv.FormatInt(ev.ID, 10)+": "+err.Error())
+			continue
+		}
+		total.Checked += report.Checked
+		total.Running += report.Running
+		total.Stopped += report.Stopped
+		total.Missing += report.Missing
+		total.Errors += report.Errors
+		total.Orphans = append(total.Orphans, report.Orphans...)
+		total.PortMismatches = append(total.PortMismatches, report.PortMismatches...)
+		total.Messages = append(total.Messages, report.Messages...)
+	}
+	return total, nil
+}
+
+func (s *Service) reconcilePort(ctx context.Context, gb db.Gamebox, actual int32) error {
+	if s.ports.Start > 0 && (actual < s.ports.Start || actual > s.ports.End) {
+		return fmt.Errorf("实际端口 %d 不在端口池 %d-%d 内", actual, s.ports.Start, s.ports.End)
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if err := q.DeletePortAllocationsForGamebox(ctx, gb.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO port_allocations (port, event_id, gamebox_id) VALUES ($1,$2,$3)`,
+			actual, gb.EventID, gb.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, actual)
+		return err
+	})
+}
+
+func (s *Service) HandleProvisionJob(ctx context.Context, payload json.RawMessage) error {
+	var p ProvisionPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return err
+	}
+	if p.EventID <= 0 {
+		return errors.New("gamebox.provision: 缺少 event_id")
+	}
+	_, err := s.Provision(ctx, p.EventID)
+	return err
+}
+
+func (s *Service) HandleTeardownJob(ctx context.Context, payload json.RawMessage) error {
+	var p TeardownPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return err
+	}
+	if p.EventID <= 0 {
+		return errors.New("gamebox.teardown: 缺少 event_id")
+	}
+	ev, err := s.q.GetEvent(ctx, p.EventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	remove := p.Remove || ev.Status == string(event.StatusArchived)
+	_, err = s.Teardown(ctx, p.EventID, remove)
+	return err
+}
+
+func EnqueueTeardown(ctx context.Context, q *db.Queries, eventID int64, remove bool, runAt time.Time) (db.Job, error) {
+	payload, err := json.Marshal(TeardownPayload{EventID: eventID, Remove: remove})
+	if err != nil {
+		return db.Job{}, err
+	}
+	kind := JobKindStop
+	if remove {
+		kind = JobKindTeardown
+	}
+	return q.EnqueueJob(ctx, db.EnqueueJobParams{
+		Kind: kind, Payload: payload,
+		RunAt:       pgtype.Timestamptz{Time: runAt.UTC(), Valid: true},
 		MaxAttempts: 3,
 	})
 }

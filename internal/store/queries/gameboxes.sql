@@ -49,6 +49,9 @@ UPDATE gameboxes
 SET status='stopped', container_id=sqlc.arg(container_id)::text, updated_at=now()
 WHERE id=$1;
 
+-- name: MarkGameboxStopped :exec
+UPDATE gameboxes SET status='stopped', updated_at=now() WHERE id=$1;
+
 -- name: SetGameboxRemoved :exec
 UPDATE gameboxes
 SET status='removed', container_id=NULL, host_port=NULL, updated_at=now()
