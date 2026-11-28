@@ -205,7 +205,10 @@ describe('TeamsPanel', () => {
     expect(blob.type).toBe('text/csv;charset=utf-8')
     expect(await blob.text()).toBe(credentials)
     expect(download.click).toHaveBeenCalledTimes(1)
-    expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:credentials')
+    // revoke 推迟到当前任务之后，避免真实浏览器取消下载。
+    await waitFor(() =>
+      expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:credentials'),
+    )
   })
 
   it('shows the API error and its row fields without downloading', async () => {

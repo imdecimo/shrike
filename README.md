@@ -37,7 +37,7 @@ make web
 
 ## M1 赛事后端
 
-M1 打通了赛事从创建到 `ready` 的后端闭环（管理端界面在 2B）。
+M1 打通了赛事从创建到 `ready` 的后端闭环，以及配套的管理端 UI。
 
 ### 功能
 
@@ -113,7 +113,45 @@ Red Team,EE,dave,
 
 ### 已知边界
 
-M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。这些能力由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续，管理端界面在 2B。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。管理端 UI 同样只覆盖配置与预检，容器状态、回合、比分与 Checker 执行界面由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+
+## 管理端 UI（M1）
+
+前端代码在 `web/`（React 19 + TanStack Router/Query + Tailwind），`pnpm -C web build` 的产物输出到 `internal/webui/dist` 并由 Go 服务内嵌：开发时用 Vite（`make web`，默认代理 `:8080`），生产/验收时直接访问平台端口即可，无需单独部署前端。
+
+### 路由
+
+| 路由 | 说明 |
+|---|---|
+| `/setup` | 首次初始化：用 `ADMIN_BOOTSTRAP_TOKEN` 创建第一个平台管理员 |
+| `/login` | 登录；已有会话时会自动带上 CSRF 令牌 |
+| `/admin` | 控制台入口，链接到赛事管理 |
+| `/admin/events` | 赛事列表与内联创建表单 |
+| `/admin/events/{id}` | 赛事详情：概览 / 靶机 / 队伍 / Staff 四个 tab |
+
+### 能力
+
+- **赛事列表**：状态、报名模式、回合时长与开始时间；创建成功后直接进入详情，后端字段错误逐项显示。
+- **概览**：状态徽章与当前允许的生命周期动作；`运行预检` 只读展示逐项报告（不改变状态），`运行预检并进入预检态` 失败时保留 `checks` 报告；设置表单仅在 `draft` 可编辑，其余状态只读。
+- **靶机**：仅 `draft` 可新增/编辑/删除；支持 `script` 与 `builtin_http` Checker，环境变量与 `checker_config` 在提交前做 JSON 校验，后端字段错误逐项显示；非草稿状态隐藏编辑入口并显示只读提示。
+- **队伍**：`draft` / `registration` 可导入 CSV，`registration` 可通过/拒绝待审核队伍；导入成功自动下载 `credentials.csv`，失败显示后端返回的行号与字段错误；其他状态只读。
+- **Staff**：平台管理员按已注册用户名添加/删除 event `admin` 或 `referee`，列表显示角色。
+- UI 的隐藏与只读只是提示；所有写操作仍由后端鉴权、状态机与 `draft` 约束兜底，直接调用 API 会得到 403 或 409。
+
+### 角色可见性
+
+- **平台管理员**：创建/删除赛事、管理 Staff，并拥有全部赛事的管理权限。
+- **赛事 admin**（Staff 角色 `admin`）：管理该赛事的设置、靶机、队伍、CSV 导入、预检与生命周期，不能创建赛事或增删 Staff。
+- **赛事 referee**（Staff 角色 `referee`）：只读，详情页可见但不提供写操作。
+- 非 Staff 访问详情显示“无权访问”；赛事不存在时显示“赛事不存在”。
+
+### CSV 导入与凭据
+
+导入表头固定为 `team_name,affiliation,captain_username,member_usernames`，成员用 `;` 分隔、可为空；单批最多 500 行 / 200 个账号（详见上文“CSV 格式与凭据”）。成功后浏览器下载 `credentials.csv`（`username,password,team`）：新账号带随机密码，已存在账号密码列为空，密码只在这一次响应中出现。
+
+### M1 边界
+
+UI 只覆盖 M1 的配置与预检闭环：不展示容器、端口、回合、比分、Flag 下发与 Checker 执行结果，也没有开赛倒计时或实时榜单。这些界面随 M2 / 2C 接入。
 
 ## 检查
 
