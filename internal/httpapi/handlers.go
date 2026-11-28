@@ -58,17 +58,23 @@ func clientIP(r *http.Request) string {
 }
 
 func (h *Handlers) audit(r *http.Request, actor *int64, action, targetType, targetID string, detail any) {
-	raw, _ := json.Marshal(detail)
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		h.log.Warn("audit detail marshal failed", "action", action, "error", err)
+		raw = []byte(`{"error":"detail_marshal_failed"}`)
+	}
 	var actorID pgtype.Int8
 	if actor != nil {
 		actorID = pgtype.Int8{Int64: *actor, Valid: true}
 	}
-	_ = h.q.InsertAuditLog(r.Context(), db.InsertAuditLogParams{
+	if err := h.q.InsertAuditLog(r.Context(), db.InsertAuditLogParams{
 		ActorUserID: actorID,
 		Action:      action,
 		TargetType:  pgtype.Text{String: targetType, Valid: targetType != ""},
 		TargetID:    pgtype.Text{String: targetID, Valid: targetID != ""},
 		Detail:      raw,
 		Ip:          clientIP(r),
-	})
+	}); err != nil {
+		h.log.Error("audit log insert failed", "action", action, "error", err)
+	}
 }
