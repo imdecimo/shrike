@@ -325,13 +325,35 @@ func (h *Handlers) createTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	created, err := h.q.CreateTarget(r.Context(), params)
+	if h.pool == nil {
+		h.log.Error("target creation requires a database pool", "event_id", eventID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin create target failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	// Re-check the draft rule under a row lock so the insert cannot commit after
+	// a concurrent transition left draft.
+	if !h.lockDraftEventTx(w, r, tx, eventID) {
+		return
+	}
+	created, err := db.New(tx).CreateTarget(r.Context(), params)
 	if err != nil {
 		if uniqueConstraint(err) == "targets_event_id_name_key" {
 			writeError(w, http.StatusConflict, "target_name_taken", "靶机名称已存在")
 			return
 		}
 		h.log.Error("create target failed", "event_id", eventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit create target failed", "event_id", eventID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
@@ -480,7 +502,22 @@ func (h *Handlers) updateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if err := h.q.UpdateTarget(r.Context(), db.UpdateTargetParams{
+	if h.pool == nil {
+		h.log.Error("target update requires a database pool", "event_id", eventID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin update target failed", "event_id", eventID, "target_id", targetID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	if !h.lockDraftEventTx(w, r, tx, eventID) {
+		return
+	}
+	if err := db.New(tx).UpdateTarget(r.Context(), db.UpdateTargetParams{
 		ID:            targetID,
 		Name:          params.Name,
 		Description:   params.Description,
@@ -505,6 +542,11 @@ func (h *Handlers) updateTarget(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.log.Error("update target failed", "event_id", eventID, "target_id", targetID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit update target failed", "event_id", eventID, "target_id", targetID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
@@ -540,14 +582,34 @@ func (h *Handlers) deleteTarget(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	su, _ := sessionFrom(r.Context())
-	h.auditEvent(r, &su.UserID, eventID, "target.deleted", map[string]any{
-		"target_id": targetID, "name": existing.Name,
-	})
-	if err := h.q.DeleteTarget(r.Context(), targetID); err != nil {
+	if h.pool == nil {
+		h.log.Error("target deletion requires a database pool", "event_id", eventID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin delete target failed", "event_id", eventID, "target_id", targetID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	if !h.lockDraftEventTx(w, r, tx, eventID) {
+		return
+	}
+	if err := db.New(tx).DeleteTarget(r.Context(), targetID); err != nil {
 		h.log.Error("delete target failed", "event_id", eventID, "target_id", targetID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit delete target failed", "event_id", eventID, "target_id", targetID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	su, _ := sessionFrom(r.Context())
+	h.auditEvent(r, &su.UserID, eventID, "target.deleted", map[string]any{
+		"target_id": targetID, "name": existing.Name,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

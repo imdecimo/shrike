@@ -100,6 +100,12 @@ func (h *Handlers) importTeams(w http.ResponseWriter, r *http.Request) {
 // are 400 with the offending fields; an oversized body is 413; anything else is
 // an internal failure, logged without the CSV contents or any password.
 func (h *Handlers) writeImportError(w http.ResponseWriter, eventID int64, err error) {
+	// The event left draft/registration after the handler's first check but
+	// before the import transaction took its lock; nothing was written.
+	if errors.Is(err, team.ErrEventNotEditable) {
+		writeError(w, http.StatusConflict, "event_not_editable", "赛事当前状态不允许导入队伍")
+		return
+	}
 	var tooMany *team.TooManyAccountsError
 	if errors.As(err, &tooMany) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{

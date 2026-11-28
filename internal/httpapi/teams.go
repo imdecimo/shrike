@@ -143,7 +143,13 @@ func (h *Handlers) requireTeamCaptain(w http.ResponseWriter, r *http.Request, tm
 
 // requireRegistrationStatus writes 409 when the event has left registration.
 func requireRegistrationStatus(w http.ResponseWriter, ev db.Event) bool {
-	if ev.Status != string(event.StatusRegistration) {
+	return requireRegistrationEventStatus(w, ev.Status)
+}
+
+// requireRegistrationEventStatus is requireRegistrationStatus for a bare status
+// string, which is what an in-transaction event row lock returns.
+func requireRegistrationEventStatus(w http.ResponseWriter, status string) bool {
+	if status != string(event.StatusRegistration) {
 		writeError(w, http.StatusConflict, "registration_not_open", "赛事当前不在报名阶段")
 		return false
 	}
@@ -171,55 +177,67 @@ func (h *Handlers) createTeam(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name", err.Error())
 		return
 	}
-	ev, err := h.q.GetEvent(r.Context(), req.EventID)
+	if h.pool == nil {
+		h.log.Error("team creation requires a database pool", "event_id", req.EventID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
+		h.log.Error("begin create team tx failed", "event_id", req.EventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	// The event row lock serializes this write with lifecycle transitions: the
+	// status checked here cannot change until this transaction ends.
+	var eventStatus, registrationMode string
+	if err := tx.QueryRow(r.Context(),
+		`SELECT status, registration_mode FROM events WHERE id=$1 FOR SHARE`, req.EventID).
+		Scan(&eventStatus, &registrationMode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "event_not_found", "赛事不存在")
 			return
 		}
-		h.log.Error("get event failed", "event_id", req.EventID, "error", err)
+		h.log.Error("lock event failed", "event_id", req.EventID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if !requireRegistrationStatus(w, ev) {
+	if !requireRegistrationEventStatus(w, eventStatus) {
 		return
 	}
-	if ev.RegistrationMode == "closed" {
+	if registrationMode == "closed" {
 		writeError(w, http.StatusForbidden, "registration_closed", "赛事未开放报名")
 		return
 	}
 
+	qtx := db.New(tx)
 	// Friendly pre-checks; the UNIQUE constraints below stay authoritative and
 	// cover the race between these reads and the insert.
-	if _, err := h.q.GetTeamForUser(r.Context(), db.GetTeamForUserParams{EventID: ev.ID, UserID: su.UserID}); err == nil {
+	if _, err := qtx.GetTeamForUser(r.Context(), db.GetTeamForUserParams{EventID: req.EventID, UserID: su.UserID}); err == nil {
 		writeError(w, http.StatusConflict, "already_in_team", "你已加入该赛事的队伍")
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		h.log.Error("get team for user failed", "event_id", ev.ID, "user_id", su.UserID, "error", err)
+		h.log.Error("get team for user failed", "event_id", req.EventID, "user_id", su.UserID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if _, err := h.q.GetTeamByEventAndName(r.Context(), db.GetTeamByEventAndNameParams{EventID: ev.ID, Name: name}); err == nil {
+	if _, err := qtx.GetTeamByEventAndName(r.Context(), db.GetTeamByEventAndNameParams{EventID: req.EventID, Name: name}); err == nil {
 		writeError(w, http.StatusConflict, "team_name_taken", "队名已被使用")
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		h.log.Error("get team by name failed", "event_id", ev.ID, "name", name, "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
-		return
-	}
-
-	if h.pool == nil {
-		h.log.Error("team creation requires a database pool", "event_id", ev.ID)
+		h.log.Error("get team by name failed", "event_id", req.EventID, "name", name, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
 
 	status := teamStatusApproved
-	if ev.RegistrationMode == "open_approval" {
+	if registrationMode == "open_approval" {
 		status = teamStatusPending
 	}
-	created, err := h.insertTeamWithInviteCode(r.Context(), db.CreateTeamParams{
-		EventID:     ev.ID,
+	created, err := createTeamWithInviteCode(r.Context(), tx, db.CreateTeamParams{
+		EventID:     req.EventID,
 		Name:        name,
 		Affiliation: strings.TrimSpace(req.Affiliation),
 		Status:      status,
@@ -231,21 +249,26 @@ func (h *Handlers) createTeam(w http.ResponseWriter, r *http.Request) {
 		case "team_members_event_id_user_id_key":
 			writeError(w, http.StatusConflict, "already_in_team", "你已加入该赛事的队伍")
 		default:
-			h.log.Error("create team failed", "event_id", ev.ID, "user_id", su.UserID, "error", err)
+			h.log.Error("create team failed", "event_id", req.EventID, "user_id", su.UserID, "error", err)
 			writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		}
 		return
 	}
-	h.auditEvent(r, &su.UserID, ev.ID, "event.team_created", map[string]any{
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit create team tx failed", "event_id", req.EventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	h.auditEvent(r, &su.UserID, req.EventID, "event.team_created", map[string]any{
 		"team_id": created.ID, "name": created.Name, "status": created.Status,
 	})
 	writeJSON(w, http.StatusCreated, toTeamResponse(created, 1))
 }
 
-// insertTeamWithInviteCode creates the team and its captain in one
-// transaction. invite_code is globally unique; a collision rolls the whole
-// transaction back and retries with a fresh code.
-func (h *Handlers) insertTeamWithInviteCode(ctx context.Context, params db.CreateTeamParams, captainID int64) (db.Team, error) {
+// createTeamWithInviteCode creates the team and its captain inside the caller's
+// transaction. invite_code is globally unique; a collision rolls back only the
+// team savepoint and retries with a fresh code.
+func createTeamWithInviteCode(ctx context.Context, tx pgx.Tx, params db.CreateTeamParams, captainID int64) (db.Team, error) {
 	var lastErr error
 	for attempt := 0; attempt < inviteCodeAttempts; attempt++ {
 		code, err := team.NewInviteCode()
@@ -253,41 +276,32 @@ func (h *Handlers) insertTeamWithInviteCode(ctx context.Context, params db.Creat
 			return db.Team{}, err
 		}
 		params.InviteCode = code
-		created, err := h.insertTeamTx(ctx, params, captainID)
+		sub, err := tx.Begin(ctx)
+		if err != nil {
+			return db.Team{}, err
+		}
+		subq := db.New(sub)
+		created, err := subq.CreateTeam(ctx, params)
 		if err == nil {
+			// The membership event_id always comes from the team row, never from
+			// the caller, so the two cannot disagree.
+			err = subq.AddTeamMember(ctx, db.AddTeamMemberParams{
+				TeamID: created.ID, UserID: captainID, EventID: created.EventID, Role: teamRoleCaptain,
+			})
+		}
+		if err == nil {
+			if err := sub.Commit(ctx); err != nil {
+				return db.Team{}, err
+			}
 			return created, nil
 		}
+		_ = sub.Rollback(ctx)
 		if uniqueConstraint(err) != "teams_invite_code_key" {
 			return db.Team{}, err
 		}
 		lastErr = err
 	}
 	return db.Team{}, fmt.Errorf("invite code collision limit reached: %w", lastErr)
-}
-
-func (h *Handlers) insertTeamTx(ctx context.Context, params db.CreateTeamParams, captainID int64) (db.Team, error) {
-	tx, err := h.pool.Begin(ctx)
-	if err != nil {
-		return db.Team{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	qtx := h.q.WithTx(tx)
-	created, err := qtx.CreateTeam(ctx, params)
-	if err != nil {
-		return db.Team{}, err
-	}
-	// The membership event_id always comes from the team row, never from the
-	// caller, so the two cannot disagree.
-	if err := qtx.AddTeamMember(ctx, db.AddTeamMemberParams{
-		TeamID: created.ID, UserID: captainID, EventID: created.EventID, Role: teamRoleCaptain,
-	}); err != nil {
-		return db.Team{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return db.Team{}, err
-	}
-	return created, nil
 }
 
 type joinTeamRequest struct {
@@ -330,14 +344,33 @@ func (h *Handlers) joinTeam(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if tm.Status != teamStatusApproved {
-		writeError(w, http.StatusConflict, "team_not_approved", "队伍尚未通过审核")
+	// Lock order is event then team, matching every other lifecycle write, so a
+	// join cannot deadlock against a transition or an approval.
+	var eventStatus, registrationMode string
+	if err := tx.QueryRow(r.Context(),
+		`SELECT status, registration_mode FROM events WHERE id=$1 FOR SHARE`, tm.EventID).
+		Scan(&eventStatus, &registrationMode); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "event_not_found", "赛事不存在")
+			return
+		}
+		h.log.Error("lock event failed", "event_id", tm.EventID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if !requireRegistrationEventStatus(w, eventStatus) {
+		return
+	}
+	// Matches createTeam: closed events are roster-managed (CSV import), so
+	// invite-code self-join is refused even for an already-approved team.
+	if registrationMode == "closed" {
+		writeError(w, http.StatusForbidden, "registration_closed", "赛事未开放报名")
 		return
 	}
 	// Lock the team row so concurrent joins serialize and the capacity check
 	// cannot be overshot by two requests reading the same count.
-	var lockedID int64
-	if err := tx.QueryRow(r.Context(), `SELECT id FROM teams WHERE id=$1 FOR UPDATE`, tm.ID).Scan(&lockedID); err != nil {
+	var teamStatus string
+	if err := tx.QueryRow(r.Context(), `SELECT status FROM teams WHERE id=$1 FOR UPDATE`, tm.ID).Scan(&teamStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "team_not_found", "队伍不存在")
 			return
@@ -346,19 +379,15 @@ func (h *Handlers) joinTeam(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
+	if teamStatus != teamStatusApproved {
+		writeError(w, http.StatusConflict, "team_not_approved", "队伍尚未通过审核")
+		return
+	}
+	tm.Status = teamStatus
 	ev, err := qtx.GetEvent(r.Context(), tm.EventID)
 	if err != nil {
 		h.log.Error("get event for join failed", "event_id", tm.EventID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
-		return
-	}
-	if !requireRegistrationStatus(w, ev) {
-		return
-	}
-	// Matches createTeam: closed events are roster-managed (CSV import), so
-	// invite-code self-join is refused even for an already-approved team.
-	if ev.RegistrationMode == "closed" {
-		writeError(w, http.StatusForbidden, "registration_closed", "赛事未开放报名")
 		return
 	}
 	rules, err := event.ParseRules(ev.Rules)
@@ -521,12 +550,34 @@ func (h *Handlers) updateTeam(w http.ResponseWriter, r *http.Request) {
 			changed = append(changed, "affiliation")
 		}
 	}
-	if err := h.q.UpdateTeam(r.Context(), db.UpdateTeamParams{ID: tm.ID, Name: name, Affiliation: affiliation}); err != nil {
+	if h.pool == nil {
+		h.log.Error("team update requires a database pool", "team_id", tm.ID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin update team tx failed", "team_id", tm.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	// Re-check registration inside the write transaction so a rename cannot
+	// commit after the event moved on.
+	if !h.lockRegistrationEventTx(w, r, tx, tm.EventID) {
+		return
+	}
+	if err := db.New(tx).UpdateTeam(r.Context(), db.UpdateTeamParams{ID: tm.ID, Name: name, Affiliation: affiliation}); err != nil {
 		if uniqueConstraint(err) == "teams_event_id_name_key" {
 			writeError(w, http.StatusConflict, "team_name_taken", "队名已被使用")
 			return
 		}
 		h.log.Error("update team failed", "team_id", tm.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit update team tx failed", "team_id", tm.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
@@ -584,8 +635,28 @@ func (h *Handlers) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if err := h.q.DeleteTeamMember(r.Context(), db.DeleteTeamMemberParams{TeamID: tm.ID, UserID: userID}); err != nil {
+	if h.pool == nil {
+		h.log.Error("member removal requires a database pool", "team_id", tm.ID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin remove team member tx failed", "team_id", tm.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	if !h.lockRegistrationEventTx(w, r, tx, tm.EventID) {
+		return
+	}
+	if err := db.New(tx).DeleteTeamMember(r.Context(), db.DeleteTeamMemberParams{TeamID: tm.ID, UserID: userID}); err != nil {
 		h.log.Error("delete team member failed", "team_id", tm.ID, "user_id", userID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit remove team member tx failed", "team_id", tm.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
@@ -675,7 +746,29 @@ func (h *Handlers) updateTeamStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "team_not_pending", "仅待审核队伍可变更状态")
 		return
 	}
-	rows, err := h.q.UpdatePendingTeamStatus(r.Context(), db.UpdatePendingTeamStatusParams{ID: tm.ID, Status: req.Status})
+	if h.pool == nil {
+		h.log.Error("team status update requires a database pool", "team_id", tm.ID)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin team status tx failed", "team_id", tm.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	// Roster decisions belong to the registration phase. Holding the event row
+	// here also blocks a concurrent transition to ready until this decision ends.
+	eventStatus, err := lockEventForUpdate(r.Context(), tx, id)
+	if err != nil {
+		h.writeEventLockError(w, id, err)
+		return
+	}
+	if !requireRegistrationEventStatus(w, eventStatus) {
+		return
+	}
+	rows, err := db.New(tx).UpdatePendingTeamStatus(r.Context(), db.UpdatePendingTeamStatusParams{ID: tm.ID, Status: req.Status})
 	if err != nil {
 		h.log.Error("update team status failed", "team_id", tm.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
@@ -685,6 +778,11 @@ func (h *Handlers) updateTeamStatus(w http.ResponseWriter, r *http.Request) {
 	// approve/reject that got here first leaves 0 rows for this request.
 	if rows == 0 {
 		writeError(w, http.StatusConflict, "team_not_pending", "仅待审核队伍可变更状态")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit team status tx failed", "team_id", tm.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
 	su, _ := sessionFrom(r.Context())

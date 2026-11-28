@@ -672,3 +672,46 @@ func TestTeamConcurrentApprovalSingleWinner(t *testing.T) {
 		t.Fatalf("event.team_status_changed audits = %d, want 1", audits)
 	}
 }
+
+func TestTeamApprovalRequiresRegistration(t *testing.T) {
+	pool, q, h := newEventTestServer(t)
+	ctx := context.Background()
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	aliceToken, aliceCSRF, _ := newTestUserSession(t, pool, q, "alice", "user")
+
+	ev := createRegistrationEvent(t, h, rootToken, rootCSRF, map[string]any{
+		"name": "Freeze Cup", "registration_mode": "open_approval",
+	})
+	pending := createTeamJSON(t, h, aliceToken, aliceCSRF, ev.ID, "Pending Team")
+
+	// The roster freezes once the event leaves registration: approving now must
+	// not work, otherwise teams could join a contest that already started.
+	if _, err := q.UpdateEventStatus(ctx, db.UpdateEventStatusParams{
+		ID: ev.ID, Status: "ready", FromStatus: "registration",
+	}); err != nil {
+		t.Fatalf("force ready: %v", err)
+	}
+	rec := doSessionRequest(t, h, http.MethodPatch, eventTeamPath(ev.ID, pending.ID),
+		map[string]string{"status": "approved"}, rootToken, rootCSRF)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve after ready status = %d body = %s, want 409", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "registration_not_open" {
+		t.Fatalf("approve after ready code = %q, want registration_not_open", code)
+	}
+	stored, err := q.GetTeam(ctx, pending.ID)
+	if err != nil {
+		t.Fatalf("GetTeam after refused approval: %v", err)
+	}
+	if stored.Status != "pending" {
+		t.Fatalf("team status after refused approval = %q, want pending", stored.Status)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM audit_logs WHERE event_id=$1 AND action='event.team_status_changed'`, ev.ID).Scan(&audits); err != nil {
+		t.Fatalf("query status audits: %v", err)
+	}
+	if audits != 0 {
+		t.Fatalf("refused approval wrote %d audits, want 0", audits)
+	}
+}

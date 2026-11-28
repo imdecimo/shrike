@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/auth"
+	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/store/db"
 )
 
@@ -38,6 +39,11 @@ const (
 
 	teamImportLockPrefix = "team-import:"
 )
+
+// ErrEventNotEditable reports that the event left draft/registration before the
+// import transaction could lock it. Nothing has been written when it is
+// returned; callers map it to a 409.
+var ErrEventNotEditable = errors.New("event not editable")
 
 var importHeader = []string{"team_name", "affiliation", "captain_username", "member_usernames"}
 
@@ -378,6 +384,19 @@ func Import(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, eventID int6
 		`SELECT pg_advisory_xact_lock(hashtext($1))`,
 		fmt.Sprintf("%s%d", teamImportLockPrefix, eventID)); err != nil {
 		return ImportResult{}, fmt.Errorf("lock event team import: %w", err)
+	}
+	// Hold the event row for the whole batch so a lifecycle transition cannot
+	// interleave: either this import commits first or it observes the new status
+	// and aborts without writing.
+	var eventStatus string
+	if err := tx.QueryRow(ctx, `SELECT status FROM events WHERE id=$1 FOR SHARE`, eventID).Scan(&eventStatus); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ImportResult{}, ErrEventNotEditable
+		}
+		return ImportResult{}, fmt.Errorf("lock event for import: %w", err)
+	}
+	if eventStatus != string(event.StatusDraft) && eventStatus != string(event.StatusRegistration) {
+		return ImportResult{}, ErrEventNotEditable
 	}
 	qtx := q.WithTx(tx)
 

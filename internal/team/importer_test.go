@@ -626,3 +626,29 @@ func TestImportConcurrentSameCSVImportsOnce(t *testing.T) {
 		t.Fatalf("users = %d, want 3", got)
 	}
 }
+
+func TestImportRefusesEventPastRegistration(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	eventID := importTestEvent(t, pool, "Frozen Cup")
+	if _, err := pool.Exec(ctx, `UPDATE events SET status='ready' WHERE id=$1`, eventID); err != nil {
+		t.Fatalf("force ready: %v", err)
+	}
+	rows, err := ParseCSV(strings.NewReader(
+		"team_name,affiliation,captain_username,member_usernames\nAlpha,CS,alice,\n"), 4)
+	if err != nil {
+		t.Fatalf("ParseCSV: %v", err)
+	}
+	// The status guard must run inside the import transaction, so a batch that
+	// reaches a ready event writes nothing at all.
+	if _, err := Import(ctx, pool, q, eventID, rows, 4); !errors.Is(err, ErrEventNotEditable) {
+		t.Fatalf("Import error = %v, want ErrEventNotEditable", err)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM teams WHERE event_id=$1`, eventID); got != 0 {
+		t.Fatalf("teams = %d, want 0", got)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM users WHERE username='alice'`); got != 0 {
+		t.Fatalf("users = %d, want 0", got)
+	}
+}

@@ -42,9 +42,9 @@ M1 打通了赛事从创建到 `ready` 的后端闭环（管理端界面在 2B�
 ### 功能
 
 - 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 的未知动作返回 400 `invalid_action`，当前状态不允许的已知动作返回 409 `invalid_transition`；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
-- 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
+- 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态；启用的靶机若 `flag_delivery=none`，会额外给出 `warning:true` 的提示项（不影响 `ok`）。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
 - 赛事 staff：`admin`（可管理赛事）与 `referee`（只读）；平台管理员始终可管理。赛事级接口先鉴权、再判断赛事是否存在。
-- 队伍：创建、邀请码加入、成员管理；组织者可审批/驳回待审核队伍；同一用户在赛事内只能属于一支队伍。
+- 队伍：创建、邀请码加入、成员管理；组织者仅在 `registration` 阶段可审批/驳回待审核队伍，否则返回 409 `registration_not_open`；同一用户在赛事内只能属于一支队伍。
 - CSV 导入：整批事务导入，成功后一次性返回账号凭据。
 - 靶机：镜像、端口、环境变量、资源限制、Flag 交付方式；Checker 支持 `script`（相对 `CHECKER_DIR` 的脚本，校验路径穿越、符号链接与可执行位）与 `builtin_http`（配置校验）。
 - 审计：上述写操作写入 `audit_logs`，并带 `event_id`。

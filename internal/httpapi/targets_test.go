@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -580,5 +582,74 @@ func TestTargetUpdateValidationDoesNotMutateRow(t *testing.T) {
 				t.Fatalf("stored order_index = %d, must stay non-negative", after.OrderIndex)
 			}
 		})
+	}
+}
+
+// waitForLockWaiter blocks until some connection of this database is waiting on
+// a lock, which is how the test observes that a handler reached its event row
+// lock instead of racing past it.
+func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiters int
+		if err := pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database()`).Scan(&waiters); err != nil {
+			t.Fatalf("count lock waiters: %v", err)
+		}
+		if waiters > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for the target create to block on the event lock")
+}
+
+func TestTargetCreateDoesNotCommitAfterReady(t *testing.T) {
+	pool, q, h, _ := newTargetTestServer(t)
+	ctx := context.Background()
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	ev := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{"name": "Race Target"})
+
+	// Hold the event row the way a transition does, then let a target create run
+	// into its own share lock and block.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin blocker: %v", err)
+	}
+	defer func() { _ = blocker.Rollback(ctx) }()
+	var lockedID int64
+	if err := blocker.QueryRow(ctx, `SELECT id FROM events WHERE id=$1 FOR UPDATE`, ev.ID).Scan(&lockedID); err != nil {
+		t.Fatalf("lock event: %v", err)
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- doSessionRequest(t, h, http.MethodPost, targetsPath(ev.ID), scriptTargetBody("late"), rootToken, rootCSRF)
+	}()
+	waitForLockWaiter(t, pool)
+
+	// The transition commits ready while the create waits; the create must then
+	// observe the new status instead of inserting into a ready event.
+	if _, err := blocker.Exec(ctx, `UPDATE events SET status='ready' WHERE id=$1`, ev.ID); err != nil {
+		t.Fatalf("set ready: %v", err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatalf("commit blocker: %v", err)
+	}
+
+	rec := <-done
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("blocked create status = %d body = %s, want 409", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "event_not_editable" {
+		t.Fatalf("blocked create code = %q, want event_not_editable", code)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM targets WHERE event_id=$1`, ev.ID).Scan(&count); err != nil {
+		t.Fatalf("count targets: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("targets after blocked create = %d, want 0", count)
 	}
 }
