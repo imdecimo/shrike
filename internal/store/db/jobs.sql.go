@@ -144,6 +144,19 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	return i, err
 }
 
+const requeueRunningJobs = `-- name: RequeueRunningJobs :execrows
+UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL, updated_at=now()
+WHERE status='running'
+`
+
+func (q *Queries) RequeueRunningJobs(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueRunningJobs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requeueStaleJobs = `-- name: RequeueStaleJobs :execrows
 UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL, updated_at=now()
 WHERE status='running' AND locked_at < now() - $1::int * interval '1 second'

@@ -134,5 +134,6 @@ func withRequestTimeouts(next http.Handler) http.Handler {
 }
 
 func isLongRunningAPI(path string) bool {
-	return strings.HasSuffix(path, "/preflight") || strings.HasSuffix(path, "/transition")
+	return strings.HasSuffix(path, "/preflight") || strings.HasSuffix(path, "/transition") ||
+		strings.HasSuffix(path, "/reconcile") || strings.HasSuffix(path, "/reset")
 }

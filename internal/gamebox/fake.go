@@ -65,6 +65,9 @@ func (f *Fake) RemoveNetwork(_ context.Context, eventID int64) error {
 }
 
 func (f *Fake) Create(_ context.Context, spec Spec) (Handle, error) {
+	if err := ValidateNetworkName(spec.NetworkName); err != nil {
+		return Handle{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.CreateErr != nil {
@@ -73,6 +76,14 @@ func (f *Fake) Create(_ context.Context, spec Spec) (Handle, error) {
 	f.next++
 	f.CreateCall++
 	id := fmt.Sprintf("fake-%d", f.next)
+	name := spec.ContainerName()
+	for existingID, existing := range f.specs {
+		if existing.ContainerName() == name {
+			delete(f.boxes, existingID)
+			delete(f.specs, existingID)
+			delete(f.files, existingID)
+		}
+	}
 	hostPort := spec.HostPort
 	if hostPort == 0 {
 		hostPort = int32(40000 + f.next)

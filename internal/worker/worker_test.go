@@ -115,12 +115,31 @@ func TestWorkerRequeuesStaleJobs(t *testing.T) {
 		job.ID); err != nil {
 		t.Fatalf("mark stale: %v", err)
 	}
-	if err := w.RequeueStale(context.Background()); err != nil {
-		t.Fatalf("RequeueStale: %v", err)
+	if err := w.RequeueOrphaned(context.Background()); err != nil {
+		t.Fatalf("RequeueOrphaned: %v", err)
 	}
 	got, _ := q.GetJob(context.Background(), job.ID)
 	if got.Status != "pending" || got.LockedBy.Valid {
 		t.Fatalf("stale job = %+v, want pending with no lock", got)
+	}
+}
+
+// A crash leaves a fresh locked_at because the heartbeat stopped only when the
+// process died. Startup must still requeue it.
+func TestWorkerRequeuesFreshRunningJob(t *testing.T) {
+	w, q := testWorker(t, map[string]Handler{"ok": func(context.Context, json.RawMessage) error { return nil }})
+	job := enqueue(t, q, "ok", 3)
+	if _, err := w.cfg.Pool.Exec(context.Background(),
+		`UPDATE jobs SET status='running', locked_by='dead', locked_at=now() WHERE id=$1`,
+		job.ID); err != nil {
+		t.Fatalf("mark running: %v", err)
+	}
+	if err := w.RequeueOrphaned(context.Background()); err != nil {
+		t.Fatalf("RequeueOrphaned: %v", err)
+	}
+	got, _ := q.GetJob(context.Background(), job.ID)
+	if got.Status != "pending" || got.LockedBy.Valid || got.LockedAt.Valid {
+		t.Fatalf("running job = %+v, want pending with no lock", got)
 	}
 }
 

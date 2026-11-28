@@ -56,11 +56,11 @@ func New(cfg Config) *Worker {
 	return &Worker{cfg: cfg, q: db.New(cfg.Pool)}
 }
 
-// Run requeues stale jobs left behind by a previous process and then polls
-// the queue until ctx is cancelled.
+// Run requeues jobs orphaned by a previous process and then polls the queue
+// until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
-	if err := w.RequeueStale(ctx); err != nil {
-		w.cfg.Logger.Warn("requeue stale jobs failed", "error", err)
+	if err := w.RequeueOrphaned(ctx); err != nil {
+		w.cfg.Logger.Warn("requeue orphaned jobs failed", "error", err)
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < w.cfg.Concurrency; i++ {
@@ -150,8 +150,13 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	})
 }
 
-func (w *Worker) RequeueStale(ctx context.Context) error {
-	_, err := w.q.RequeueStaleJobs(ctx, 300)
+// RequeueOrphaned puts every running job back in the queue. The deployment runs
+// exactly one worker process, so any running job at startup belongs to a
+// process that crashed, was OOMed or exited without finalizing — a fresh
+// locked_at heartbeat does not make it live. With more than one worker this
+// would steal jobs from its peers and must be restricted to the stale rows.
+func (w *Worker) RequeueOrphaned(ctx context.Context) error {
+	_, err := w.q.RequeueRunningJobs(ctx)
 	return err
 }
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -100,6 +101,10 @@ func (h *Handlers) reconcileGameboxes(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := h.gameboxes.ReconcileEvent(r.Context(), eventID)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			writeError(w, http.StatusGatewayTimeout, "request_timeout", "请求超时，未执行对账")
+			return
+		}
 		h.log.Error("reconcile gameboxes failed", "event_id", eventID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
@@ -132,7 +137,7 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if !h.requireEventRole(w, r, gb.EventID, eventRolePlatformRoot, eventRoleAdmin) {
+	if !h.requireEventRole(w, r, gb.EventID, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
 	result, err := h.gameboxes.Reset(r.Context(), gameboxID)
@@ -145,6 +150,9 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, pgx.ErrNoRows):
 		writeError(w, http.StatusNotFound, "gamebox_not_found", "实例不存在")
+		return
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "request_timeout", "请求超时，未完成重置")
 		return
 	case err != nil:
 		h.log.Error("reset gamebox failed", "gamebox_id", gameboxID, "error", err)

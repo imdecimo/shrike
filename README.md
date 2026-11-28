@@ -124,11 +124,11 @@ M2 在 M1 的配置闭环上打通容器生命周期：平台按“已批准队�
 
 - **批量拉起**：`POST /api/admin/events/{id}/gameboxes/provision` 入队 `gamebox.provision`，立即返回 `202 {"job_id":...}`；worker 按 `GAMEBOX_CONCURRENCY` 并发创建缺失实例，已有运行实例跳过，失败实例标记 `error` 并可在下次重试。已 `stopped`/`removed` 的实例不会被自动复活，需用 reset 显式重建。
 - **实例查询**：`GET /api/admin/events/{id}/gameboxes` 返回队伍、靶机、内部端口、宿主端口、容器 ID、状态与错误；不返回 Flag 字段。
-- **单实例重置**：`POST /api/admin/gameboxes/{id}/reset` 删除旧容器并用同一端口重建；端口被外部进程占用时重新分配并返回 `port_changed:true`。并发 reset 只有一个成功，另一个返回 409 `gamebox_busy`。
+- **单实例重置**：`POST /api/admin/gameboxes/{id}/reset` 删除旧容器并用同一端口重建；端口被外部进程占用时重新分配并返回 `port_changed:true`。并发 reset 只有一个成功，另一个返回 409 `gamebox_busy`。平台管理员、赛事 admin 与赛事 referee 都可重置（spec §3）；referee 不能拉起或对账。
 - **对账**：`POST /api/admin/events/{id}/gameboxes/reconcile` 核对容器状态与端口；平台启动时也会对 `ready/running/paused/finished` 赛事自动对账。缺失容器标记 `error`，退出的容器标记 `stopped`，孤儿容器只报告不自动删除。
 - **生命周期副作用**：`start` 入队 provision；`finish` 按 `teardown_delay_seconds` 入队延迟停止；`archive` 取消未执行的 gamebox 任务并立即回收容器、端口和事件网络。
 - **Docker 预检**：预检在配置校验之外，为每个启用靶机拉取/检查镜像、创建临时容器、写入或注入 Flag、执行 Checker，然后销毁临时容器。失败信息会带上镜像、容器或 Checker 的具体原因与容器日志尾部。
-- **持久任务**：`jobs` 表保存任务，进程重启后继续；启动时把锁定超过 5 分钟的 running 任务重新入队。
+- **持久任务**：`jobs` 表保存任务，进程重启后继续；启动时把所有 `running` 任务当作上一个进程遗留的孤儿重新入队（部署按单实例假设）。
 - **Checker 执行器**：脚本 Checker 在独立进程组中运行，超时杀整个进程组；退出码 `0/1/2/3` 映射 `ok/mumble/down/error`；内置 HTTP Checker 校验状态码与正文。环境变量仅暴露白名单中的 `AWD_*`。
 
 ### 新增配置
@@ -220,9 +220,9 @@ TEST_DOCKER=1 TEST_DOCKER_IMAGE=busybox:1.36 \
 
 导入表头固定为 `team_name,affiliation,captain_username,member_usernames`，成员用 `;` 分隔、可为空；单批最多 500 行 / 200 个账号（详见上文“CSV 格式与凭据”）。成功后浏览器下载 `credentials.csv`（`username,password,team`）：新账号带随机密码，已存在账号密码列为空，密码只在这一次响应中出现。
 
-### M1 边界
+### UI 边界（M1）
 
-UI 只覆盖 M1 的配置与预检闭环：不展示容器、端口、回合、比分、Flag 下发与 Checker 执行结果，也没有开赛倒计时或实时榜单。这些界面随 M2 / 2C 接入。
+当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 尚未接入（M2 后端已提供 API）；回合、比分、Flag 下发与实时榜单随 M3/M4 提供。
 
 ## 检查
 

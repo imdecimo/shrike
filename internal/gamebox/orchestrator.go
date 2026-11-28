@@ -4,11 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var ErrNotFound = errors.New("gamebox: 容器不存在")
 
 const labelPreflight = "awd.preflight"
+
+// ValidateNetworkName keeps a caller-supplied Spec from escaping the per-event
+// bridge. Every gamebox creation path joins the name returned by EnsureNetwork,
+// so only awd-evt-* networks are legitimate; host, none, default and
+// container:* would bypass the event's isolation entirely.
+func ValidateNetworkName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("gamebox: 网络名称不能为空")
+	case name == "host", name == "none", name == "default":
+		return fmt.Errorf("gamebox: 禁止使用网络 %q", name)
+	case strings.HasPrefix(name, "container:"):
+		return fmt.Errorf("gamebox: 禁止共享容器网络 %q", name)
+	case !strings.HasPrefix(name, "awd-evt-"):
+		return fmt.Errorf("gamebox: 网络名称必须以 awd-evt- 开头: %q", name)
+	}
+	return nil
+}
 
 type Spec struct {
 	GameboxID    int64

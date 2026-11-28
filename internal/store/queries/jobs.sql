@@ -37,6 +37,10 @@ UPDATE jobs SET locked_at=now() WHERE id=$1 AND status='running';
 UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL, updated_at=now()
 WHERE status='running' AND locked_at < now() - sqlc.arg(stale_seconds)::int * interval '1 second';
 
+-- name: RequeueRunningJobs :execrows
+UPDATE jobs SET status='pending', locked_by=NULL, locked_at=NULL, updated_at=now()
+WHERE status='running';
+
 -- name: CancelPendingJobsForEvent :execrows
 UPDATE jobs SET status='canceled', updated_at=now()
 WHERE status='pending' AND kind LIKE 'gamebox.%'

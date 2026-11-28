@@ -260,7 +260,10 @@ func TestResetEventArchivedAfterClaimMarksError(t *testing.T) {
 	box := provisionOneBox(t, svc, eventID)
 
 	var once sync.Once
-	unlock := svc.lockEvent(eventID)
+	unlock, err := svc.lockEvent(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("lock event: %v", err)
+	}
 	release := func() { once.Do(unlock) }
 	defer release()
 

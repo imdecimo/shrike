@@ -41,11 +41,13 @@ func TestReadyzWithoutPool(t *testing.T) {
 
 func TestIsLongRunningAPI(t *testing.T) {
 	cases := map[string]bool{
-		"/api/admin/events/1/preflight":  true,
-		"/api/admin/events/1/transition": true,
-		"/api/admin/events/1/targets":    false,
-		"/api/admin/events/1/gameboxes":  false,
-		"/screen":                        false,
+		"/api/admin/events/1/preflight":           true,
+		"/api/admin/events/1/transition":          true,
+		"/api/admin/events/1/gameboxes/reconcile": true,
+		"/api/admin/gameboxes/1/reset":            true,
+		"/api/admin/events/1/targets":             false,
+		"/api/admin/events/1/gameboxes":           false,
+		"/screen":                                 false,
 	}
 	for path, want := range cases {
 		if got := isLongRunningAPI(path); got != want {

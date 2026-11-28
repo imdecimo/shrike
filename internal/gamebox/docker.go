@@ -100,6 +100,9 @@ func (d *DockerRuntime) RemoveNetwork(ctx context.Context, eventID int64) error 
 }
 
 func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
+	if err := ValidateNetworkName(spec.NetworkName); err != nil {
+		return Handle{}, err
+	}
 	port := nat.Port(fmt.Sprintf("%d/tcp", spec.InternalPort))
 	hostPort := ""
 	if spec.HostPort > 0 {
@@ -129,7 +132,22 @@ func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
 			PidsLimit: &pids,
 		},
 	}
-	resp, err := d.cli.ContainerCreate(ctx, cfg, hostCfg, nil, nil, spec.ContainerName())
+	name := spec.ContainerName()
+	info, err := d.cli.ContainerInspect(ctx, name)
+	switch {
+	case err == nil:
+		// The name is deterministic per gamebox. A previous create that crashed
+		// before its row recorded the container id leaves this name taken; the
+		// retry would fail with "name already in use", so reclaim it.
+		if rmErr := d.cli.ContainerRemove(ctx, info.ID, container.RemoveOptions{
+			Force: true, RemoveVolumes: true,
+		}); rmErr != nil && !client.IsErrNotFound(rmErr) {
+			return Handle{}, rmErr
+		}
+	case !client.IsErrNotFound(err):
+		return Handle{}, err
+	}
+	resp, err := d.cli.ContainerCreate(ctx, cfg, hostCfg, nil, nil, name)
 	if err != nil {
 		return Handle{}, err
 	}

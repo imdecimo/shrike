@@ -165,10 +165,13 @@ func (s *Service) List(ctx context.Context, eventID int64) ([]GameboxView, error
 }
 
 func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport, error) {
-	unlock := s.lockEvent(eventID)
+	var report ProvisionReport
+	unlock, err := s.lockEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
 	defer unlock()
 
-	var report ProvisionReport
 	ev, err := s.q.GetEvent(ctx, eventID)
 	if err != nil {
 		return report, err
@@ -341,6 +344,7 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
 	}); err != nil {
+		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
 		return false, err
 	}
@@ -427,6 +431,17 @@ func (s *Service) reallocatePort(ctx context.Context, gb db.Gamebox) (int32, err
 	return s.allocatePort(ctx, gb)
 }
 
+// discardContainer removes a container whose creation succeeded but whose id
+// never reached the gamebox row. Without it the deterministic name stays taken;
+// the finalize context lets the cleanup finish after the request was cancelled.
+func (s *Service) discardContainer(handle Handle) {
+	ctx, cancel := finalizeContext()
+	defer cancel()
+	if err := s.rt.Remove(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
+		s.log.Warn("remove unrecorded container failed", "container_id", handle.ContainerID, "error", err)
+	}
+}
+
 func (s *Service) failGamebox(gameboxID int64, cause error) {
 	msg := truncate(cause.Error(), 1024)
 	ctx, cancel := finalizeContext()
@@ -472,11 +487,20 @@ func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-func (s *Service) lockEvent(eventID int64) func() {
-	v, _ := s.locks.LoadOrStore(eventID, &sync.Mutex{})
-	m := v.(*sync.Mutex)
-	m.Lock()
-	return m.Unlock
+type eventLock struct{ ch chan struct{} }
+
+// lockEvent serialises Docker work for one event. Waiting is context-aware so
+// that a reset or reconcile queued behind a slow provision aborts with the
+// request instead of running after the client has already given up.
+func (s *Service) lockEvent(ctx context.Context, eventID int64) (func(), error) {
+	v, _ := s.locks.LoadOrStore(eventID, &eventLock{ch: make(chan struct{}, 1)})
+	l := v.(*eventLock)
+	select {
+	case l.ch <- struct{}{}:
+		return func() { <-l.ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // tryLockReset guards a single gamebox reset against a second reset started at
@@ -573,7 +597,11 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 		return ResetResult{}, err
 	}
 
-	unlock := s.lockEvent(claimed.EventID)
+	unlock, err := s.lockEvent(ctx, claimed.EventID)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
 	defer unlock()
 
 	ev, err = s.q.GetEvent(ctx, claimed.EventID)
@@ -650,6 +678,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
 	}); err != nil {
+		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
@@ -679,10 +708,13 @@ type TeardownReport struct {
 }
 
 func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (TeardownReport, error) {
-	unlock := s.lockEvent(eventID)
+	var report TeardownReport
+	unlock, err := s.lockEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
 	defer unlock()
 
-	var report TeardownReport
 	boxes, err := s.q.ListGameboxesByEvent(ctx, eventID)
 	if err != nil {
 		return report, err
@@ -761,10 +793,13 @@ type ReconcileReport struct {
 }
 
 func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileReport, error) {
-	unlock := s.lockEvent(eventID)
+	var report ReconcileReport
+	unlock, err := s.lockEvent(ctx, eventID)
+	if err != nil {
+		return report, err
+	}
 	defer unlock()
 
-	var report ReconcileReport
 	boxes, err := s.q.ListGameboxesWithContainersByEvent(ctx, eventID)
 	if err != nil {
 		return report, err

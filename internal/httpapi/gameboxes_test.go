@@ -167,7 +167,7 @@ func TestGameboxAPIRBAC(t *testing.T) {
 		t.Fatalf("referee gameboxes = %+v, want just %d", refBoxes, boxes[0].ID)
 	}
 	rec := postJSONCSRF(t, e.h, "/api/admin/gameboxes/"+strconv.FormatInt(boxes[0].ID, 10)+"/reset", refToken, refCSRF, nil)
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("referee reset status = %d body = %s", rec.Code, rec.Body.String())
 	}
 

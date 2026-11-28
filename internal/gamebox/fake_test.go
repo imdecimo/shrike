@@ -74,6 +74,23 @@ func TestFakeResetReplacesContainerAndReusesPort(t *testing.T) {
 	}
 }
 
+func TestFakeRejectsUnsafeNetworkNames(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"", "host", "none", "default", "container:abc", "bridge"} {
+		spec := testSpec()
+		spec.NetworkName = name
+		if _, err := NewFake().Create(ctx, spec); err == nil {
+			t.Fatalf("Create accepted network name %q", name)
+		}
+	}
+}
+
+func TestValidateNetworkNameAcceptsEventNetwork(t *testing.T) {
+	if err := ValidateNetworkName("awd-evt-42"); err != nil {
+		t.Fatalf("ValidateNetworkName = %v", err)
+	}
+}
+
 func TestFakeCreateAndImageFailures(t *testing.T) {
 	ctx := context.Background()
 	f := NewFake()
@@ -105,6 +122,39 @@ func TestFakeWriteFileAndList(t *testing.T) {
 	list, err := f.ListEventContainers(ctx, 10)
 	if err != nil || len(list) != 1 || list[0].ID != h.ContainerID {
 		t.Fatalf("ListEventContainers = %+v, %v", list, err)
+	}
+}
+
+func TestFakeCreateReplacesContainerWithSameName(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	spec := testSpec()
+	first, err := f.Create(ctx, spec)
+	if err != nil {
+		t.Fatalf("first Create: %v", err)
+	}
+	if err := f.WriteFile(ctx, first, "/flag", []byte("flag{old}")); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	second, err := f.Create(ctx, spec)
+	if err != nil {
+		t.Fatalf("second Create: %v", err)
+	}
+	if second.ContainerID == first.ContainerID {
+		t.Fatalf("Create reused container id %q", first.ContainerID)
+	}
+	if _, err := f.Inspect(ctx, first); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old container still inspectable: %v", err)
+	}
+	if _, ok := f.files[first.ContainerID]; ok {
+		t.Fatalf("old container files survived replacement")
+	}
+	list, err := f.ListEventContainers(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListEventContainers: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != second.ContainerID {
+		t.Fatalf("ListEventContainers = %+v, want only %q", list, second.ContainerID)
 	}
 }
 

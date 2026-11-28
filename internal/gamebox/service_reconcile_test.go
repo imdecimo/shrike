@@ -87,7 +87,7 @@ func TestReconcileReportsOrphanContainers(t *testing.T) {
 	fake := NewFake()
 	svc := newTestService(pool, fake, PortPool{Start: 19040, End: 19050})
 	provisionOneBox(t, svc, eventID)
-	orphanSpec := Spec{EventID: eventID, TeamID: 999, TargetID: 999, Image: "nginx:latest", InternalPort: 80}
+	orphanSpec := Spec{EventID: eventID, TeamID: 999, TargetID: 999, Image: "nginx:latest", InternalPort: 80, NetworkName: eventNetworkName(eventID)}
 	if _, err := fake.Create(context.Background(), orphanSpec); err != nil {
 		t.Fatalf("create orphan: %v", err)
 	}
