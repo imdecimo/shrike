@@ -16,47 +16,73 @@ import (
 )
 
 func TestSetupConcurrentOnlyOneAdmin(t *testing.T) {
+	ctx := context.Background()
 	pool := storetest.NewDB(t)
 	q := db.New(pool)
 	h := New(Deps{Cfg: config.Config{
 		AppEnv: "development", AdminBootstrapToken: "setup-token",
 	}, Pool: pool, Queries: q})
 
+	// 两个请求用不同用户名：若 advisory lock 或事务内计数缺失，两边都会插入成功，
+	// 从而出现 2 个管理员而不是被 username 唯一约束挡成 409。
+	usernames := []string{"admin-a", "admin-b"}
 	var wg sync.WaitGroup
-	codes := make(chan int, 2)
-	for i := 0; i < 2; i++ {
+	recs := make(chan *httptest.ResponseRecorder, len(usernames))
+	for _, username := range usernames {
 		wg.Add(1)
-		go func() {
+		go func(username string) {
 			defer wg.Done()
 			body, _ := json.Marshal(map[string]string{
-				"token": "setup-token", "username": "admin", "password": "a-long-password",
+				"token": "setup-token", "username": username, "password": "a-long-password",
 			})
 			req := httptest.NewRequest(http.MethodPost, "/api/setup", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			codes <- rec.Code
-		}()
+			recs <- rec
+		}(username)
 	}
 	wg.Wait()
-	close(codes)
+	close(recs)
 
 	created, conflict := 0, 0
-	for code := range codes {
-		switch code {
+	for rec := range recs {
+		switch rec.Code {
 		case http.StatusCreated:
 			created++
 		case http.StatusConflict:
 			conflict++
+			// 只有「已完成初始化」才是预期冲突；用户名占用的 409 会被误判为并发安全。
+			if code := errorCode(t, rec); code != "setup_complete" {
+				t.Fatalf("conflict error code = %q, want setup_complete; body = %s", code, rec.Body.String())
+			}
 		default:
-			t.Fatalf("unexpected status %d", code)
+			t.Fatalf("unexpected status %d body = %s", rec.Code, rec.Body.String())
 		}
 	}
 	if created != 1 || conflict != 1 {
 		t.Fatalf("created=%d conflict=%d, want 1/1", created, conflict)
 	}
-	if n, err := q.CountPlatformAdmins(context.Background()); err != nil || n != 1 {
+	if n, err := q.CountPlatformAdmins(ctx); err != nil || n != 1 {
 		t.Fatalf("admin count = %d, %v", n, err)
+	}
+	var admins int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM users WHERE username IN ('admin-a', 'admin-b')`,
+	).Scan(&admins); err != nil {
+		t.Fatalf("admin row count: %v", err)
+	}
+	if admins != 1 {
+		t.Fatalf("setup user rows = %d, want exactly one of admin-a/admin-b", admins)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM audit_logs WHERE action = 'platform.setup'`,
+	).Scan(&audits); err != nil {
+		t.Fatalf("audit count: %v", err)
+	}
+	if audits != 1 {
+		t.Fatalf("platform.setup audit rows = %d, want 1", audits)
 	}
 }
 
