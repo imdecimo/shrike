@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +83,78 @@ func TestRegisterAllowsWhenSettingMissingOrUnparsable(t *testing.T) {
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("unparsable setting: status = %d, want 201; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRegisterAllowsWhenSettingNull(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q})
+
+	if err := q.UpsertSetting(ctx, db.UpsertSettingParams{
+		Key: "allow_public_signup", Value: []byte("null"),
+	}); err != nil {
+		t.Fatalf("UpsertSetting: %v", err)
+	}
+	rec := postJSON(t, h, "/api/auth/register", map[string]string{
+		"username": "erin", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("null setting: status = %d, want 201; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRegisterRateLimited(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q})
+
+	for i := 1; i <= registerAttemptsPerMinute; i++ {
+		rec := postJSON(t, h, "/api/auth/register", map[string]string{
+			"username": fmt.Sprintf("ratelimit%02d", i), "password": "a-long-password",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("registration %d: status = %d body = %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	rec := postJSON(t, h, "/api/auth/register", map[string]string{
+		"username": "ratelimit11", "password": "a-long-password",
+	})
+	if rec.Code != http.StatusTooManyRequests || errorCode(t, rec) != "rate_limited" {
+		t.Fatalf("over-limit registration: status = %d code = %s body = %s", rec.Code, errorCode(t, rec), rec.Body.String())
+	}
+}
+
+func TestChangePasswordRateLimited(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	hash, _ := auth.HashPassword("old-password-123")
+	user, err := q.CreateUser(ctx, db.CreateUserParams{
+		Username: "alice", PasswordHash: hash, GlobalRole: "user",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	s := createTestSession(t, q, user.ID)
+	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q})
+
+	for i := 1; i <= passwordAttemptsPerMinute; i++ {
+		rec := postPasswordChange(t, h, s, "wrong-password", "new-password-456")
+		if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "invalid_credentials" {
+			t.Fatalf("attempt %d: status = %d code = %s body = %s", i, rec.Code, errorCode(t, rec), rec.Body.String())
+		}
+	}
+	rec := postPasswordChange(t, h, s, "wrong-password", "new-password-456")
+	if rec.Code != http.StatusTooManyRequests || errorCode(t, rec) != "rate_limited" {
+		t.Fatalf("over-limit change password: status = %d code = %s body = %s", rec.Code, errorCode(t, rec), rec.Body.String())
+	}
+
+	updated, _ := q.GetUserByID(ctx, user.ID)
+	ok, err := auth.VerifyPassword(updated.PasswordHash, "old-password-123")
+	if err != nil || !ok {
+		t.Fatalf("password changed by rejected attempts: %v", err)
 	}
 }
 
