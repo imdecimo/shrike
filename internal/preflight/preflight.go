@@ -21,8 +21,14 @@ type Check struct {
 	Message string `json:"message"`
 }
 
-// Runner collects M1 configuration checks. M2 will add orchestrator and image
-// checks; M1 never creates containers, so Run is read-only.
+// Probe runs the optional live checks (image, container, checker) for one
+// target. When Runner.Probe is nil, preflight stays config-only.
+type Probe interface {
+	CheckTarget(ctx context.Context, t db.Target) []Check
+}
+
+// Runner collects configuration checks and, when a probe is wired, live
+// smoke checks against a temporary container.
 type Runner struct {
 	Queries    *db.Queries
 	CheckerDir string
@@ -30,6 +36,8 @@ type Runner struct {
 	// ValidateTarget is injected by the caller. Task 3 wires nil (skip target
 	// validation) and Task 7 replaces it with target.ValidateDB.
 	ValidateTarget func(db.Target) []FieldError
+	// Probe is optional; nil preserves config-only preflight.
+	Probe Probe
 }
 
 func (r Runner) Run(ctx context.Context, eventID int64) ([]Check, error) {
@@ -80,6 +88,9 @@ func (r Runner) Run(ctx context.Context, eventID int64) ([]Check, error) {
 			})
 		} else {
 			checks = append(checks, Check{Name: "target:" + t.Name, OK: true, Message: "ok"})
+			if r.Probe != nil {
+				checks = append(checks, r.Probe.CheckTarget(ctx, t)...)
+			}
 		}
 		// A target that delivers no flag cannot earn attack points; it is legal
 		// configuration, so this only warns and never fails the report.

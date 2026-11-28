@@ -128,6 +128,52 @@ func (q *Queries) GetTarget(ctx context.Context, id int64) (Target, error) {
 	return i, err
 }
 
+const listEnabledTargetsByEvent = `-- name: ListEnabledTargetsByEvent :many
+SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at FROM targets WHERE event_id=$1 AND enabled=true ORDER BY order_index, id
+`
+
+func (q *Queries) ListEnabledTargetsByEvent(ctx context.Context, eventID int64) ([]Target, error) {
+	rows, err := q.db.Query(ctx, listEnabledTargetsByEvent, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Target
+	for rows.Next() {
+		var i Target
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.Name,
+			&i.Description,
+			&i.Image,
+			&i.InternalPort,
+			&i.Env,
+			&i.FlagDelivery,
+			&i.FlagFilePath,
+			&i.CheckerType,
+			&i.CheckerPath,
+			&i.CheckerConfig,
+			&i.CpuLimit,
+			&i.MemoryMb,
+			&i.PidsLimit,
+			&i.AttackPoints,
+			&i.DefensePoints,
+			&i.Enabled,
+			&i.OrderIndex,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetsByEvent = `-- name: ListTargetsByEvent :many
 SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at FROM targets WHERE event_id=$1 ORDER BY order_index, id
 `

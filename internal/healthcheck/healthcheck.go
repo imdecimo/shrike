@@ -13,7 +13,7 @@ const requestTimeout = 3 * time.Second
 
 // URL 把 HTTP_ADDR 换算成容器内可回连的 /readyz 地址。
 // 监听在通配地址（":8080"、"0.0.0.0:8080"、"[::]:8080"）时回连 loopback，
-// 因为 distroless 镜像里没有 shell/curl，健康检查只能由二进制自己发起。
+// 因为健康检查由二进制自己发起，不依赖镜像内的 shell/curl。
 func URL(httpAddr string) (string, error) {
 	host, port, err := net.SplitHostPort(httpAddr)
 	if err != nil {

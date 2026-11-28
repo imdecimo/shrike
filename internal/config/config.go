@@ -29,6 +29,8 @@ type Config struct {
 	CheckerDir          string
 	PortRangeStart      int
 	PortRangeEnd        int
+	WorkerConcurrency   int
+	GameboxConcurrency  int
 	LogLevel            string
 	Timezone            string
 	UploadDir           string
@@ -83,6 +85,20 @@ func Load() (Config, error) {
 	}
 	if c.PortRangeStart < 1024 || c.PortRangeEnd > 65535 || c.PortRangeStart >= c.PortRangeEnd {
 		errs = append(errs, fmt.Errorf("PORT_RANGE_START/PORT_RANGE_END must satisfy 1024 <= start < end <= 65535"))
+	}
+	c.WorkerConcurrency, err = intEnv("WORKER_CONCURRENCY", 4)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.GameboxConcurrency, err = intEnv("GAMEBOX_CONCURRENCY", 4)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if c.WorkerConcurrency < 1 || c.WorkerConcurrency > 32 {
+		errs = append(errs, fmt.Errorf("WORKER_CONCURRENCY must be between 1 and 32"))
+	}
+	if c.GameboxConcurrency < 1 || c.GameboxConcurrency > 32 {
+		errs = append(errs, fmt.Errorf("GAMEBOX_CONCURRENCY must be between 1 and 32"))
 	}
 	c.CookieSecure = c.AppEnv == "production"
 	c.TrustProxy, err = boolEnv("TRUST_PROXY", false)

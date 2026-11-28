@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/store/db"
 )
 
 // lockEventForUpdate locks the event row for the rest of the transaction and
@@ -17,6 +18,16 @@ func lockEventForUpdate(ctx context.Context, tx pgx.Tx, eventID int64) (string, 
 	var status string
 	err := tx.QueryRow(ctx, `SELECT status FROM events WHERE id=$1 FOR UPDATE`, eventID).Scan(&status)
 	return status, err
+}
+
+// lockEventRowForUpdate locks the event row and returns its full row so the
+// transition handler can read rules before enqueueing lifecycle jobs.
+func lockEventRowForUpdate(ctx context.Context, tx pgx.Tx, eventID int64) (db.Event, error) {
+	var id int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM events WHERE id=$1 FOR UPDATE`, eventID).Scan(&id); err != nil {
+		return db.Event{}, err
+	}
+	return db.New(tx).GetEvent(ctx, eventID)
 }
 
 // lockEventForShare locks the event row for the rest of the transaction in

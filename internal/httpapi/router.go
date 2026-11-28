@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/webui"
@@ -24,6 +25,7 @@ type Deps struct {
 	Queries   *db.Queries
 	WebFS     fs.FS
 	Preflight preflight.Runner
+	Gameboxes *gamebox.Service
 }
 
 func New(deps Deps) http.Handler {
@@ -31,7 +33,7 @@ func New(deps Deps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(withRequestTimeouts)
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -94,6 +96,10 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{id}/targets", h.requireSession(h.createTarget))
 			r.Patch("/events/{id}/targets/{targetID}", h.requireSession(h.updateTarget))
 			r.Delete("/events/{id}/targets/{targetID}", h.requireSession(h.deleteTarget))
+			r.Get("/events/{id}/gameboxes", h.requireSession(h.listGameboxes))
+			r.Post("/events/{id}/gameboxes/provision", h.requireSession(h.provisionGameboxes))
+			r.Post("/events/{id}/gameboxes/reconcile", h.requireSession(h.reconcileGameboxes))
+			r.Post("/gameboxes/{id}/reset", h.requireSession(h.resetGamebox))
 		})
 	})
 
@@ -110,4 +116,24 @@ func New(deps Deps) http.Handler {
 	})
 
 	return r
+}
+
+// withRequestTimeouts keeps the short default for ordinary APIs while giving
+// Docker-heavy work (preflight smoke checks, lifecycle transitions, gamebox
+// reconcile and reset) the longer budget it needs.
+func withRequestTimeouts(next http.Handler) http.Handler {
+	fast := middleware.Timeout(30 * time.Second)(next)
+	long := middleware.Timeout(10 * time.Minute)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLongRunningAPI(r.URL.Path) {
+			long.ServeHTTP(w, r)
+			return
+		}
+		fast.ServeHTTP(w, r)
+	})
+}
+
+func isLongRunningAPI(path string) bool {
+	return strings.HasSuffix(path, "/preflight") || strings.HasSuffix(path, "/transition") ||
+		strings.HasSuffix(path, "/reconcile") || strings.HasSuffix(path, "/reset")
 }

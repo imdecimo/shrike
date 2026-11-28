@@ -14,8 +14,12 @@ services:
       UPLOAD_DIR: /data/uploads
       PORT_RANGE_START: ${PORT_RANGE_START:-20000}
       PORT_RANGE_END: ${PORT_RANGE_END:-30000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      GAMEBOX_CONCURRENCY: ${GAMEBOX_CONCURRENCY:-4}
       TRUST_PROXY: "true"
       TZ: ${TZ:-Asia/Shanghai}
+    group_add:
+      - "${DOCKER_GID:-999}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ../checkers:/checkers:ro

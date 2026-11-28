@@ -15,6 +15,7 @@ import (
 
 	"github.com/decimo/shrike/internal/auth"
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 )
@@ -28,6 +29,7 @@ type Handlers struct {
 	q    *db.Queries
 
 	preflight preflight.Runner
+	gameboxes *gamebox.Service
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
@@ -69,6 +71,7 @@ func newHandlers(deps Deps) *Handlers {
 	return &Handlers{
 		cfg: cfg, log: logger, pool: deps.Pool, q: deps.Queries,
 		preflight:    pf,
+		gameboxes:    deps.Gameboxes,
 		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 )
@@ -509,6 +511,18 @@ func (h *Handlers) deleteEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "event_not_editable", "仅草稿或已归档的赛事可删除")
 		return
 	}
+	// Only a fully reclaimed event may be dropped; deleting it with live
+	// gameboxes would leave containers and port rows without an owner.
+	count, err := h.q.CountActiveGameboxesByEvent(r.Context(), id)
+	if err != nil {
+		h.log.Error("count gameboxes failed", "event_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	if count > 0 {
+		writeError(w, http.StatusConflict, "gameboxes_exist", "请先回收靶机再删除赛事")
+		return
+	}
 	su, _ := sessionFrom(r.Context())
 	// Audit before delete: audit_logs.event_id has ON DELETE SET NULL, so the
 	// row survives with a null event_id and the detail snapshot below.
@@ -596,16 +610,30 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 	// Hold the event row for the whole read/check/write so two transitions cannot
 	// both act on the same status. Under READ COMMITTED the locking read sees the
 	// row as of lock acquisition, so this sighting is authoritative.
-	status, err := lockEventForUpdate(r.Context(), tx, id)
+	ev, err := lockEventRowForUpdate(r.Context(), tx, id)
 	if err != nil {
 		h.writeEventLockError(w, id, err)
 		return
 	}
-	current := event.Status(status)
+	current := event.Status(ev.Status)
 	next, allowed := event.Next(current, action)
 	if !allowed {
 		writeError(w, http.StatusConflict, "invalid_transition", "当前状态不允许该操作")
 		return
+	}
+	// Sending an event back to draft while its gameboxes still exist would
+	// orphan containers and ports: make the operator reclaim them first.
+	if action == event.ActionRevertDraft {
+		count, err := db.New(tx).CountActiveGameboxesByEvent(r.Context(), id)
+		if err != nil {
+			h.log.Error("count gameboxes failed", "event_id", id, "error", err)
+			writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+			return
+		}
+		if count > 0 {
+			writeError(w, http.StatusConflict, "gameboxes_exist", "请先回收靶机再退回草稿")
+			return
+		}
 	}
 	if action == event.ActionPreflight || action == event.ActionReady {
 		if h.preflight.Queries == nil {
@@ -640,6 +668,13 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "invalid_transition", "当前状态不允许该操作")
 		return
 	}
+	// Gamebox jobs join the status write in the same transaction: a transition
+	// either persists both or neither.
+	if err := h.enqueueLifecycleJobs(r.Context(), tx, ev, action); err != nil {
+		h.log.Error("enqueue lifecycle jobs failed", "event_id", id, "action", action, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		h.log.Error("commit event transition failed", "event_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
@@ -656,4 +691,38 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toEventResponse(updated))
+}
+
+// enqueueLifecycleJobs adds the gamebox jobs that a status change implies. It
+// runs inside the transition transaction so the jobs and the new status commit
+// together.
+func (h *Handlers) enqueueLifecycleJobs(ctx context.Context, tx pgx.Tx, ev db.Event, action event.Action) error {
+	q := db.New(tx)
+	switch action {
+	case event.ActionStart:
+		_, err := gamebox.EnqueueProvision(ctx, q, ev.ID)
+		return err
+	case event.ActionFinish:
+		rules, err := event.ParseRules(ev.Rules)
+		if err != nil {
+			rules = event.DefaultRules()
+		}
+		runAt := time.Now().UTC().Add(time.Duration(rules.TeardownDelaySeconds) * time.Second)
+		_, err = gamebox.EnqueueTeardown(ctx, q, ev.ID, false, runAt)
+		return err
+	case event.ActionArchive:
+		count, err := q.CountActiveGameboxesByEvent(ctx, ev.ID)
+		if err != nil {
+			return err
+		}
+		if _, err := q.CancelPendingJobsForEvent(ctx, ev.ID); err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		_, err = gamebox.EnqueueTeardown(ctx, q, ev.ID, true, time.Now().UTC())
+		return err
+	}
+	return nil
 }
