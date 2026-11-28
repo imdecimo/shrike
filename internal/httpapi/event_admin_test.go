@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -174,7 +175,9 @@ func TestEventCreateDefaultsAndRBAC(t *testing.T) {
 		t.Fatalf("preflight report must include checks")
 	}
 
-	if err := q.UpdateEventStatus(context.Background(), db.UpdateEventStatusParams{ID: created.ID, Status: "ready"}); err != nil {
+	if _, err := q.UpdateEventStatus(context.Background(), db.UpdateEventStatusParams{
+		ID: created.ID, Status: "ready", FromStatus: "draft",
+	}); err != nil {
 		t.Fatalf("force status: %v", err)
 	}
 	rec = doSessionRequest(t, h, http.MethodPatch, eventPath(created.ID), map[string]any{"name": "x"}, adminToken, adminCSRF)
@@ -624,5 +627,53 @@ func TestEventAuditRows(t *testing.T) {
 	}
 	if snapshot["name"] != "Audited" {
 		t.Fatalf("delete detail = %v, want name Audited", snapshot)
+	}
+}
+
+func TestEventConcurrentTransitionSingleWinner(t *testing.T) {
+	pool, q, h := newEventTestServer(t)
+	ctx := context.Background()
+	token, csrf, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	created := createTestEvent(t, h, token, csrf, map[string]any{"name": "Race Transition"})
+	if _, err := pool.Exec(ctx, `UPDATE events SET status='ready' WHERE id=$1`, created.ID); err != nil {
+		t.Fatalf("force ready: %v", err)
+	}
+	path := eventPath(created.ID) + "/transition"
+
+	// Two starts race from ready: the event row lock plus the from_status guard
+	// must let exactly one of them win.
+	results := make([]*httptest.ResponseRecorder, 2)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = postJSONCSRF(t, h, path, token, csrf, map[string]string{"action": "start"})
+		}(i)
+	}
+	wg.Wait()
+
+	codes := map[int]int{}
+	for _, rec := range results {
+		codes[rec.Code]++
+		switch rec.Code {
+		case http.StatusOK:
+		case http.StatusConflict:
+			if code := errorCode(t, rec); code != "invalid_transition" {
+				t.Fatalf("loser code = %q, want invalid_transition", code)
+			}
+		default:
+			t.Fatalf("concurrent transition status = %d body = %s", rec.Code, rec.Body.String())
+		}
+	}
+	if codes[http.StatusOK] != 1 || codes[http.StatusConflict] != 1 {
+		t.Fatalf("concurrent transitions = %v, want one 200 and one 409", codes)
+	}
+	stored, err := q.GetEvent(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetEvent after race: %v", err)
+	}
+	if stored.Status != "running" {
+		t.Fatalf("status after race = %q, want running", stored.Status)
 	}
 }

@@ -453,7 +453,7 @@ func (h *Handlers) updateEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	if err := h.q.UpdateEvent(r.Context(), db.UpdateEventParams{
+	rows, err := h.q.UpdateEvent(r.Context(), db.UpdateEventParams{
 		ID:                   id,
 		Name:                 name,
 		Description:          description,
@@ -464,9 +464,17 @@ func (h *Handlers) updateEvent(w http.ResponseWriter, r *http.Request) {
 		Rules:                rulesRaw,
 		FlagFormat:           flagFormat,
 		PublicScoreboard:     publicScoreboard,
-	}); err != nil {
+		FromStatus:           ev.Status,
+	})
+	if err != nil {
 		h.log.Error("update event failed", "event_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	// The WHERE status=$from guard makes the draft-only rule atomic: a concurrent
+	// transition that won the lock first leaves 0 rows for this request.
+	if rows == 0 {
+		writeError(w, http.StatusConflict, "event_not_editable", "仅草稿状态的赛事可修改")
 		return
 	}
 	su, _ := sessionFrom(r.Context())
@@ -572,17 +580,28 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_action", "操作不合法")
 		return
 	}
-	ev, err := h.q.GetEvent(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "event_not_found", "赛事不存在")
-			return
-		}
-		h.log.Error("get event failed", "event_id", id, "error", err)
+	if h.pool == nil {
+		h.log.Error("event transition requires a database pool", "event_id", id)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	current := event.Status(ev.Status)
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.log.Error("begin event transition failed", "event_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	// Hold the event row for the whole read/check/write so two transitions cannot
+	// both act on the same status. Under READ COMMITTED the locking read sees the
+	// row as of lock acquisition, so this sighting is authoritative.
+	status, err := lockEventForUpdate(r.Context(), tx, id)
+	if err != nil {
+		h.writeEventLockError(w, id, err)
+		return
+	}
+	current := event.Status(status)
 	next, allowed := event.Next(current, action)
 	if !allowed {
 		writeError(w, http.StatusConflict, "invalid_transition", "当前状态不允许该操作")
@@ -607,8 +626,22 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.q.UpdateEventStatus(r.Context(), db.UpdateEventStatusParams{ID: id, Status: string(next)}); err != nil {
+	rows, err := db.New(tx).UpdateEventStatus(r.Context(), db.UpdateEventStatusParams{
+		ID: id, Status: string(next), FromStatus: string(current),
+	})
+	if err != nil {
 		h.log.Error("update event status failed", "event_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	// The from_status guard backs up the row lock; zero rows means the event
+	// moved while this request waited, which is a lost race, not a server error.
+	if rows == 0 {
+		writeError(w, http.StatusConflict, "invalid_transition", "当前状态不允许该操作")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		h.log.Error("commit event transition failed", "event_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}

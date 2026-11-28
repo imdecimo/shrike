@@ -324,7 +324,9 @@ func TestImportTeamsHTTPGuards(t *testing.T) {
 	}
 
 	// Once the event leaves registration-eligible states, import is refused.
-	if err := q.UpdateEventStatus(context.Background(), db.UpdateEventStatusParams{ID: ev.ID, Status: "ready"}); err != nil {
+	if _, err := q.UpdateEventStatus(context.Background(), db.UpdateEventStatusParams{
+		ID: ev.ID, Status: "ready", FromStatus: "draft",
+	}); err != nil {
 		t.Fatalf("UpdateEventStatus: %v", err)
 	}
 	rec = postCSV(t, h, importPath(ev.ID), rootToken, rootCSRF, "text/csv",

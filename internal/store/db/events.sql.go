@@ -229,11 +229,11 @@ func (q *Queries) ListEventsForStaff(ctx context.Context, userID int64) ([]Event
 	return items, nil
 }
 
-const updateEvent = `-- name: UpdateEvent :exec
+const updateEvent = `-- name: UpdateEvent :execrows
 UPDATE events
 SET name=$2, description=$3, registration_mode=$4, start_at=$5, end_at=$6,
     round_duration_seconds=$7, rules=$8, flag_format=$9, public_scoreboard=$10, updated_at=now()
-WHERE id=$1
+WHERE id=$1 AND status=$11
 `
 
 type UpdateEventParams struct {
@@ -247,10 +247,11 @@ type UpdateEventParams struct {
 	Rules                []byte             `json:"rules"`
 	FlagFormat           string             `json:"flag_format"`
 	PublicScoreboard     bool               `json:"public_scoreboard"`
+	FromStatus           string             `json:"from_status"`
 }
 
-func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) error {
-	_, err := q.db.Exec(ctx, updateEvent,
+func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateEvent,
 		arg.ID,
 		arg.Name,
 		arg.Description,
@@ -261,20 +262,28 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) error 
 		arg.Rules,
 		arg.FlagFormat,
 		arg.PublicScoreboard,
+		arg.FromStatus,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const updateEventStatus = `-- name: UpdateEventStatus :exec
-UPDATE events SET status=$2, updated_at=now() WHERE id=$1
+const updateEventStatus = `-- name: UpdateEventStatus :execrows
+UPDATE events SET status=$2, updated_at=now() WHERE id=$1 AND status=$3
 `
 
 type UpdateEventStatusParams struct {
-	ID     int64  `json:"id"`
-	Status string `json:"status"`
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	FromStatus string `json:"from_status"`
 }
 
-func (q *Queries) UpdateEventStatus(ctx context.Context, arg UpdateEventStatusParams) error {
-	_, err := q.db.Exec(ctx, updateEventStatus, arg.ID, arg.Status)
-	return err
+func (q *Queries) UpdateEventStatus(ctx context.Context, arg UpdateEventStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateEventStatus, arg.ID, arg.Status, arg.FromStatus)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -15,14 +15,14 @@ JOIN event_staff s ON s.event_id = e.id
 WHERE s.user_id = $1
 ORDER BY e.created_at DESC;
 
--- name: UpdateEvent :exec
+-- name: UpdateEvent :execrows
 UPDATE events
 SET name=$2, description=$3, registration_mode=$4, start_at=$5, end_at=$6,
     round_duration_seconds=$7, rules=$8, flag_format=$9, public_scoreboard=$10, updated_at=now()
-WHERE id=$1;
+WHERE id=$1 AND status=sqlc.arg(from_status);
 
--- name: UpdateEventStatus :exec
-UPDATE events SET status=$2, updated_at=now() WHERE id=$1;
+-- name: UpdateEventStatus :execrows
+UPDATE events SET status=$2, updated_at=now() WHERE id=$1 AND status=sqlc.arg(from_status);
 
 -- name: DeleteEvent :exec
 DELETE FROM events WHERE id=$1;
