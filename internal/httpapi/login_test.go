@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,16 @@ func postLoginFrom(t *testing.T, h http.Handler, remoteAddr string, body any) *h
 	req.RemoteAddr = remoteAddr
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func postLoginDirect(t *testing.T, h *Handlers, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.login(rec, req)
 	return rec
 }
 
@@ -242,6 +253,55 @@ func TestLoginTrustsForwardedForWhenProxyTrusted(t *testing.T) {
 	}
 	if code := attempt("10.9.1.5"); code != http.StatusTooManyRequests {
 		t.Fatalf("11th attempt from one XFF status = %d, want 429", code)
+	}
+}
+
+func TestLoginPerIPLimitsDistinctUsernames(t *testing.T) {
+	h, _, _, _, _ := newAuthTestServer(t)
+	// 换用户名不能换出一份新的每 IP 预算：30 次之后同一来源必须被限流。
+	for i := 0; i < 30; i++ {
+		rec := postJSON(t, h, "/api/auth/login", map[string]string{"username": "ghost" + strconv.Itoa(i), "password": "wrong"})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d body = %s, want 401", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	rec := postJSON(t, h, "/api/auth/login", map[string]string{"username": "ghost-final", "password": "wrong"})
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("31st distinct-username attempt status = %d body = %s, want 429", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "rate_limited" {
+		t.Fatalf("error code = %q, want rate_limited", code)
+	}
+}
+
+func TestLoginRejectsOverlongAndEmptyUsername(t *testing.T) {
+	// Queries 为 nil：用户名校验必须发生在任何数据库查询和 argon2 校验之前，
+	// 否则这里会 panic，限流表也会留下攻击者构造的超长 key。
+	h := newHandlers(Deps{Cfg: config.Config{AppEnv: "development", PublicBaseURL: "http://localhost:5173"}})
+	for name, body := range map[string]map[string]string{
+		"overlong": {"username": strings.Repeat("a", 65), "password": "wrong"},
+		"empty":    {"username": "   ", "password": "wrong"},
+	} {
+		rec := postLoginDirect(t, h, body)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status = %d body = %s, want 401", name, rec.Code, rec.Body.String())
+		}
+		if code := errorCode(t, rec); code != "invalid_credentials" {
+			t.Fatalf("%s error code = %q, want invalid_credentials", name, code)
+		}
+	}
+	if got := h.loginLimiter.len(); got != 0 {
+		t.Fatalf("limiter retained %d entries for rejected usernames, want 0", got)
+	}
+}
+
+func TestLoginRejectsOversizedBody(t *testing.T) {
+	h := newHandlers(Deps{Cfg: config.Config{AppEnv: "development"}})
+	rec := postLoginDirect(t, h, map[string]string{
+		"username": "alice", "password": strings.Repeat("p", 70<<10),
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %q, want 400 for bodies over 64 KiB", rec.Code, rec.Body.String())
 	}
 }
 

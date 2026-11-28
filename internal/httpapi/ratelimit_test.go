@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -21,4 +22,24 @@ func TestLimiterAllowsThenBlocks(t *testing.T) {
 		t.Fatalf("different key should pass")
 	}
 	_ = time.Second
+}
+
+func TestLimiterHardCap(t *testing.T) {
+	l := &keyedLimiter{entries: map[string]*limiterEntry{}, max: 5}
+	for i := 0; i < 50; i++ {
+		l.Allow("k"+strconv.Itoa(i), rate.Limit(1), 1)
+		if got := l.len(); got > 5 {
+			t.Fatalf("after %d keys entries = %d, want <= 5", i+1, got)
+		}
+	}
+	l.Allow("newest", rate.Limit(1), 1)
+	if got := l.len(); got > 5 {
+		t.Fatalf("entries = %d after cap overflow, want <= 5", got)
+	}
+	l.mu.Lock()
+	_, kept := l.entries["newest"]
+	l.mu.Unlock()
+	if !kept {
+		t.Fatalf("newest key was evicted instead of the oldest")
+	}
 }
