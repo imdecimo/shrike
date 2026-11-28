@@ -13,6 +13,7 @@ import (
 
 	"github.com/decimo/awd-arena/internal/config"
 	"github.com/decimo/awd-arena/internal/httpapi"
+	"github.com/decimo/awd-arena/internal/store"
 )
 
 func main() {
@@ -25,7 +26,18 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)}))
 	slog.SetDefault(logger)
 
-	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger})
+	if err := store.Migrate(cfg.DatabaseURL); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
+	pool, err := store.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
