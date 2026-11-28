@@ -1,0 +1,107 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	AppEnv              string
+	HTTPAddr            string
+	PublicBaseURL       string
+	DatabaseURL         string
+	SecretKey           []byte
+	AdminBootstrapToken string
+	CheckerDir          string
+	PortRangeStart      int
+	PortRangeEnd        int
+	LogLevel            string
+	Timezone            string
+	UploadDir           string
+	CookieSecure        bool
+	TrustProxy          bool
+}
+
+func Load() (Config, error) {
+	c := Config{
+		AppEnv:              env("APP_ENV", "development"),
+		HTTPAddr:            env("HTTP_ADDR", ":8080"),
+		PublicBaseURL:       strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		DatabaseURL:         env("DATABASE_URL", ""),
+		SecretKey:           []byte(env("SECRET_KEY", "")),
+		AdminBootstrapToken: env("ADMIN_BOOTSTRAP_TOKEN", ""),
+		CheckerDir:          env("CHECKER_DIR", "./checkers"),
+		LogLevel:            env("LOG_LEVEL", "info"),
+		Timezone:            env("TZ", "Asia/Shanghai"),
+		UploadDir:           env("UPLOAD_DIR", "./data/uploads"),
+	}
+	var errs []error
+
+	if c.AppEnv != "development" && c.AppEnv != "production" {
+		errs = append(errs, fmt.Errorf("APP_ENV must be development or production"))
+	}
+	if len(c.SecretKey) < 32 {
+		errs = append(errs, fmt.Errorf("SECRET_KEY must be at least 32 bytes"))
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, fmt.Errorf("DATABASE_URL is required"))
+	}
+	if u, err := url.Parse(c.PublicBaseURL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("PUBLIC_BASE_URL must be an absolute URL"))
+	}
+
+	var err error
+	c.PortRangeStart, err = intEnv("PORT_RANGE_START", 20000)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.PortRangeEnd, err = intEnv("PORT_RANGE_END", 30000)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if c.PortRangeStart < 1024 || c.PortRangeEnd > 65535 || c.PortRangeStart >= c.PortRangeEnd {
+		errs = append(errs, fmt.Errorf("PORT_RANGE_START/PORT_RANGE_END must satisfy 1024 <= start < end <= 65535"))
+	}
+	c.CookieSecure = c.AppEnv == "production"
+	c.TrustProxy, err = boolEnv("TRUST_PROXY", false)
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	return c, errors.Join(errs...)
+}
+
+func env(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func intEnv(key string, def int) (int, error) {
+	raw := env(key, "")
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer: %w", key, err)
+	}
+	return n, nil
+}
+
+func boolEnv(key string, def bool) (bool, error) {
+	raw := env(key, "")
+	if raw == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean: %w", key, err)
+	}
+	return b, nil
+}
