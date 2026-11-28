@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,8 +17,9 @@ import (
 
 // DockerProbe runs a live smoke test for one target: it ensures the image and
 // event network exist, starts a temporary container, injects a freshly
-// generated flag, runs the checker and destroys the container. A failure
-// carries the container log tail so the admin report is actionable.
+// generated flag (except for flag_delivery=none), runs the checker and destroys
+// the container. A failure on a live container carries its log tail so the
+// admin report is actionable.
 type DockerProbe struct {
 	Runtime      gamebox.Runtime
 	Host         string
@@ -26,7 +28,7 @@ type DockerProbe struct {
 	PullTimeout  time.Duration
 }
 
-func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) []Check {
+func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) (checks []Check) {
 	if p.Runtime == nil {
 		return []Check{{Name: "target:" + t.Name + ":docker", OK: false, Message: "Docker 运行时未配置"}}
 	}
@@ -44,14 +46,20 @@ func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) []Check {
 	if err != nil {
 		return []Check{{Name: name + ":image", OK: false, Message: err.Error()}}
 	}
-	checks := []Check{{Name: name + ":image", OK: true, Message: shortDigest(digest)}}
+	checks = []Check{{Name: name + ":image", OK: true, Message: shortDigest(digest)}}
 
 	network, err := p.Runtime.EnsureNetwork(ctx, t.EventID)
 	if err != nil {
 		return append(checks, Check{Name: name + ":network", OK: false, Message: err.Error()})
 	}
 	in := target.FromDB(t)
-	flag := randomFlag()
+	// A "none" target deliberately delivers no flag, so the probe generates one
+	// only for the delivery modes that use it. Handing a flag to a checker that
+	// validates flag handling would report a failure gameplay never produces.
+	flag := ""
+	if t.FlagDelivery == "file" || t.FlagDelivery == "checker" {
+		flag = randomFlag()
+	}
 	spec := gamebox.Spec{
 		EventID: t.EventID, TargetID: t.ID, Image: t.Image,
 		InternalPort: t.InternalPort, HostPort: 0, Env: in.Env,
@@ -66,7 +74,11 @@ func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) []Check {
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_ = p.Runtime.Remove(cleanup, handle)
+		// Preflight containers are excluded from ListEventContainers, so no
+		// reconcile or teardown path will reap a container this remove misses.
+		if err := p.Runtime.Remove(cleanup, handle); err != nil && !errors.Is(err, gamebox.ErrNotFound) {
+			checks = append(checks, Check{Name: name + ":cleanup", OK: false, Message: err.Error()})
+		}
 	}()
 	state, err := waitRunning(ctx, p.Runtime, handle, 15*time.Second)
 	if err != nil {
@@ -82,14 +94,14 @@ func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) []Check {
 			return append(checks, Check{Name: name + ":flag", OK: false, Message: "缺少 flag_file_path"})
 		}
 		if err := p.Runtime.WriteFile(ctx, handle, t.FlagFilePath.String, []byte(flag+"\n")); err != nil {
-			return append(checks, Check{Name: name + ":flag", OK: false, Message: err.Error()})
+			return append(checks, Check{Name: name + ":flag", OK: false, Message: withLogs(ctx, p.Runtime, handle, err.Error())})
 		}
 		checks = append(checks, Check{Name: name + ":flag", OK: true, Message: "已写入 Flag 文件"})
 	}
 
 	chk, err := checker.ForTarget(t, p.CheckerDir)
 	if err != nil {
-		return append(checks, Check{Name: name + ":checker", OK: false, Message: err.Error()})
+		return append(checks, Check{Name: name + ":checker", OK: false, Message: withLogs(ctx, p.Runtime, handle, err.Error())})
 	}
 	inInput := checker.Input{
 		Host: p.Host, Port: int(state.HostPort), TeamID: 0, TeamName: "preflight",
@@ -97,7 +109,7 @@ func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) []Check {
 	}
 	if t.FlagDelivery == "checker" {
 		if err := chk.Put(ctx, inInput); err != nil {
-			return append(checks, Check{Name: name + ":put", OK: false, Message: err.Error()})
+			return append(checks, Check{Name: name + ":put", OK: false, Message: withLogs(ctx, p.Runtime, handle, err.Error())})
 		}
 		checks = append(checks, Check{Name: name + ":put", OK: true, Message: "Checker 已注入 Flag"})
 	}
