@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"golang.org/x/time/rate"
 
 	"github.com/decimo/awd-arena/internal/auth"
 	"github.com/decimo/awd-arena/internal/store/db"
@@ -63,13 +62,13 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 
 	ip := clientIP(r)
 	// 第二维度按 IP 限流：单个来源即使不停更换用户名，能触发的 argon2 校验次数也有上限。
-	if !h.loginLimiter.Allow("login:ip:"+ip, rate.Limit(loginIPAttemptsPerMinute/60.0), loginIPAttemptsPerMinute) {
+	if !h.loginLimiter.Allow("login:ip:"+ip, h.loginPerIPRate, h.loginPerIPBurst) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "尝试过于频繁，请稍后再试")
 		return
 	}
 	// 限流键把用户名小写化：users.username 是 citext，大小写变体属于同一个账号。
 	key := "login:" + ip + ":" + strings.ToLower(req.Username)
-	if !h.loginLimiter.Allow(key, rate.Limit(loginAttemptsPerMinute/60.0), loginAttemptsPerMinute) {
+	if !h.loginLimiter.Allow(key, h.loginPerKeyRate, h.loginPerKeyBurst) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "尝试过于频繁，请稍后再试")
 		return
 	}

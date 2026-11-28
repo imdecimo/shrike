@@ -1,6 +1,7 @@
 TEST_DATABASE_URL ?= postgres://arena:arena@localhost:5432/arena?sslmode=disable
+BASE ?= http://localhost:8080
 
-.PHONY: dev api web db-up db-down generate test test-db test-fast build lint doctor
+.PHONY: dev api web db-up db-down generate test test-db test-fast build lint doctor ci smoke
 
 dev: api
 
@@ -21,6 +22,7 @@ generate:
 
 test:
 	go test -p 1 ./...
+	pnpm -C web test
 
 test-db:
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -p 1 ./...
@@ -37,3 +39,8 @@ lint:
 
 doctor:
 	go run ./cmd/server doctor
+
+ci: generate lint test build
+
+smoke:
+	BASE=$(BASE) ./scripts/smoke.sh

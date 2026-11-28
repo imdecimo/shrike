@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/time/rate"
 
 	"github.com/decimo/awd-arena/internal/auth"
 	"github.com/decimo/awd-arena/internal/config"
@@ -25,6 +26,13 @@ type Handlers struct {
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
+
+	// 登录限流的两个维度：按 IP 与按 IP + 用户名。字段化是为了让测试能把令牌桶
+	// 固定成确定值，不必依赖 argon2 的实际耗时刚好落在补充速率之内。
+	loginPerIPRate   rate.Limit
+	loginPerIPBurst  int
+	loginPerKeyRate  rate.Limit
+	loginPerKeyBurst int
 }
 
 func newHandlers(deps Deps) *Handlers {
@@ -40,6 +48,10 @@ func newHandlers(deps Deps) *Handlers {
 	return &Handlers{
 		cfg: deps.Cfg, log: logger, pool: deps.Pool, q: deps.Queries,
 		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
+		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
+		loginPerIPBurst:  loginIPAttemptsPerMinute,
+		loginPerKeyRate:  rate.Limit(loginAttemptsPerMinute / 60.0),
+		loginPerKeyBurst: loginAttemptsPerMinute,
 	}
 }
 

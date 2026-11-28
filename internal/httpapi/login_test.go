@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/time/rate"
 
 	"github.com/decimo/awd-arena/internal/auth"
 	"github.com/decimo/awd-arena/internal/config"
@@ -256,18 +257,36 @@ func TestLoginTrustsForwardedForWhenProxyTrusted(t *testing.T) {
 	}
 }
 
+func TestLoginRateLimitDefaults(t *testing.T) {
+	h := newHandlers(Deps{Cfg: config.Config{AppEnv: "development"}})
+	if h.loginPerIPBurst != loginIPAttemptsPerMinute || h.loginPerIPRate != rate.Limit(loginIPAttemptsPerMinute/60.0) {
+		t.Fatalf("per-IP limit = %v/%d, want %v/%d",
+			h.loginPerIPRate, h.loginPerIPBurst,
+			rate.Limit(loginIPAttemptsPerMinute/60.0), loginIPAttemptsPerMinute)
+	}
+	if h.loginPerKeyBurst != loginAttemptsPerMinute || h.loginPerKeyRate != rate.Limit(loginAttemptsPerMinute/60.0) {
+		t.Fatalf("per-key limit = %v/%d, want %v/%d",
+			h.loginPerKeyRate, h.loginPerKeyBurst,
+			rate.Limit(loginAttemptsPerMinute/60.0), loginAttemptsPerMinute)
+	}
+}
+
 func TestLoginPerIPLimitsDistinctUsernames(t *testing.T) {
-	h, _, _, _, _ := newAuthTestServer(t)
-	// 换用户名不能换出一份新的每 IP 预算：30 次之后同一来源必须被限流。
-	for i := 0; i < 30; i++ {
-		rec := postJSON(t, h, "/api/auth/login", map[string]string{"username": "ghost" + strconv.Itoa(i), "password": "wrong"})
+	pool := storetest.NewDB(t)
+	h := newHandlers(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: db.New(pool)})
+	// 把每 IP 令牌桶钉成确定值：burst 2 且不补充令牌，
+	// 第 3 个不同用户名必然 429，不依赖 argon2 校验耗时是否已经补出令牌。
+	h.loginPerIPBurst = 2
+	h.loginPerIPRate = 0
+	for i := 0; i < 2; i++ {
+		rec := postLoginDirect(t, h, map[string]string{"username": "ghost" + strconv.Itoa(i), "password": "wrong"})
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d status = %d body = %s, want 401", i+1, rec.Code, rec.Body.String())
 		}
 	}
-	rec := postJSON(t, h, "/api/auth/login", map[string]string{"username": "ghost-final", "password": "wrong"})
+	rec := postLoginDirect(t, h, map[string]string{"username": "ghost-final", "password": "wrong"})
 	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("31st distinct-username attempt status = %d body = %s, want 429", rec.Code, rec.Body.String())
+		t.Fatalf("3rd distinct-username attempt status = %d body = %s, want 429", rec.Code, rec.Body.String())
 	}
 	if code := errorCode(t, rec); code != "rate_limited" {
 		t.Fatalf("error code = %q, want rate_limited", code)

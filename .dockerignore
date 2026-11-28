@@ -6,3 +6,4 @@ web/dist
 internal/webui/dist
 checkers
 .env
+deploy/.env
