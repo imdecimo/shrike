@@ -162,6 +162,10 @@ func TestGameboxAPIRBAC(t *testing.T) {
 		eventID, refID); err != nil {
 		t.Fatalf("add referee: %v", err)
 	}
+	refBoxes := listGameboxesJSON(t, e, eventID, refToken)
+	if len(refBoxes) != 1 || refBoxes[0].ID != boxes[0].ID {
+		t.Fatalf("referee gameboxes = %+v, want just %d", refBoxes, boxes[0].ID)
+	}
 	rec := postJSONCSRF(t, e.h, "/api/admin/gameboxes/"+strconv.FormatInt(boxes[0].ID, 10)+"/reset", refToken, refCSRF, nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("referee reset status = %d body = %s", rec.Code, rec.Body.String())
@@ -205,10 +209,14 @@ func TestTransitionEnqueuesLifecycleJobs(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("finish status = %d body = %s", rec.Code, rec.Body.String())
 	}
-	var payload []byte
+	var (
+		stopJobID int64
+		stopRunAt time.Time
+		payload   []byte
+	)
 	if err := e.pool.QueryRow(context.Background(),
-		`SELECT payload FROM jobs WHERE kind='gamebox.stop' AND (payload->>'event_id')::bigint=$1 ORDER BY id DESC LIMIT 1`,
-		eventID).Scan(&payload); err != nil {
+		`SELECT id, payload, run_at FROM jobs WHERE kind='gamebox.stop' AND (payload->>'event_id')::bigint=$1 ORDER BY id DESC LIMIT 1`,
+		eventID).Scan(&stopJobID, &payload, &stopRunAt); err != nil {
 		t.Fatalf("load teardown job: %v", err)
 	}
 	var teardown gamebox.TeardownPayload
@@ -218,11 +226,24 @@ func TestTransitionEnqueuesLifecycleJobs(t *testing.T) {
 	if teardown.Remove {
 		t.Fatalf("finish teardown payload = %+v, want remove=false", teardown)
 	}
+	// A stop enqueued by finish must be delayed by the event's teardown delay
+	// (default 600s), never run immediately.
+	if !stopRunAt.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("stop job run_at = %s, want at least a minute in the future", stopRunAt)
+	}
 	// The delayed stop job must not run immediately; archive cancels it and
 	// enqueues an immediate remove job.
 	rec = postJSONCSRF(t, e.h, path+"/transition", token, csrf, map[string]any{"action": "archive"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("archive status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var stopStatus string
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT status FROM jobs WHERE id=$1`, stopJobID).Scan(&stopStatus); err != nil {
+		t.Fatalf("load stop job status: %v", err)
+	}
+	if stopStatus != "canceled" {
+		t.Fatalf("delayed stop job status = %q, want canceled", stopStatus)
 	}
 	e.drainJobs(t)
 	if boxes := listGameboxesJSON(t, e, eventID, token); len(boxes) != 0 {
