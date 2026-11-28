@@ -16,8 +16,10 @@ import (
 	"github.com/decimo/shrike/internal/doctor"
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/target"
 )
 
 func main() {
@@ -70,7 +72,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool, Queries: queries})
+	handler := httpapi.New(httpapi.Deps{
+		Cfg:     cfg,
+		Logger:  logger,
+		Pool:    pool,
+		Queries: queries,
+		Preflight: preflight.Runner{
+			Queries:    queries,
+			CheckerDir: cfg.CheckerDir,
+			PublicHost: cfg.PublicHost,
+			ValidateTarget: func(row db.Target) []preflight.FieldError {
+				return targetPreflightErrors(target.ValidateDB(row, cfg.CheckerDir))
+			},
+		},
+	})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
@@ -124,4 +139,14 @@ func parseLevel(raw string) slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// targetPreflightErrors adapts target validation errors to the preflight
+// runner interface, which owns its own FieldError type.
+func targetPreflightErrors(errs []target.FieldError) []preflight.FieldError {
+	out := make([]preflight.FieldError, 0, len(errs))
+	for _, e := range errs {
+		out = append(out, preflight.FieldError{Field: e.Field, Message: e.Message})
+	}
+	return out
 }

@@ -12,16 +12,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/webui"
 )
 
 type Deps struct {
-	Cfg     config.Config
-	Logger  *slog.Logger
-	Pool    *pgxpool.Pool
-	Queries *db.Queries
-	WebFS   fs.FS
+	Cfg       config.Config
+	Logger    *slog.Logger
+	Pool      *pgxpool.Pool
+	Queries   *db.Queries
+	WebFS     fs.FS
+	Preflight preflight.Runner
 }
 
 func New(deps Deps) http.Handler {
@@ -61,10 +63,37 @@ func New(deps Deps) http.Handler {
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/logout", h.requireSession(h.logout))
 
+		r.Post("/teams", h.requireSession(h.createTeam))
+		r.Post("/teams/join", h.requireSession(h.joinTeam))
+		r.Get("/teams/{id}", h.requireSession(h.getTeam))
+		r.Patch("/teams/{id}", h.requireSession(h.updateTeam))
+		r.Get("/teams/{id}/members", h.requireSession(h.listTeamMembers))
+		r.Delete("/teams/{id}/members/{userID}", h.requireSession(h.removeTeamMember))
+
 		r.Route("/admin", func(r chi.Router) {
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
 			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
+
+			// Flat paths avoid chi's trailing-slash mismatch. Event-scoped role
+			// checks live in the handlers; only creation/deletion are platform-only.
+			r.Get("/events", h.requireSession(h.listEvents))
+			r.Post("/events", h.requireAdmin(h.createEvent))
+			r.Get("/events/{id}", h.requireSession(h.getEvent))
+			r.Patch("/events/{id}", h.requireSession(h.updateEvent))
+			r.Delete("/events/{id}", h.requireAdmin(h.deleteEvent))
+			r.Post("/events/{id}/preflight", h.requireSession(h.runPreflight))
+			r.Post("/events/{id}/transition", h.requireSession(h.transitionEvent))
+			r.Get("/events/{id}/staff", h.requireSession(h.listEventStaff))
+			r.Post("/events/{id}/staff", h.requireAdmin(h.addEventStaff))
+			r.Delete("/events/{id}/staff/{userID}", h.requireAdmin(h.removeEventStaff))
+			r.Get("/events/{id}/teams", h.requireSession(h.listEventTeams))
+			r.Post("/events/{id}/teams/import", h.requireSession(h.importTeams))
+			r.Patch("/events/{id}/teams/{teamID}", h.requireSession(h.updateTeamStatus))
+			r.Get("/events/{id}/targets", h.requireSession(h.listTargets))
+			r.Post("/events/{id}/targets", h.requireSession(h.createTarget))
+			r.Patch("/events/{id}/targets/{targetID}", h.requireSession(h.updateTarget))
+			r.Delete("/events/{id}/targets/{targetID}", h.requireSession(h.deleteTarget))
 		})
 	})
 

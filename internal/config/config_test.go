@@ -37,6 +37,26 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+func TestLoadPublicHost(t *testing.T) {
+	setEnv(t, validEnv())
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.PublicHost != "" {
+		t.Fatalf("PublicHost default = %q, want empty", c.PublicHost)
+	}
+
+	t.Setenv("PUBLIC_HOST", "awd.example.com")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.PublicHost != "awd.example.com" {
+		t.Fatalf("PublicHost = %q, want awd.example.com", c.PublicHost)
+	}
+}
+
 func TestLoadProductionCookieSecure(t *testing.T) {
 	setEnv(t, map[string]string{
 		"APP_ENV":         "production",

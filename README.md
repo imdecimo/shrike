@@ -1,6 +1,6 @@
 # Shrike
 
-现代化 AWD CTF 赛事平台（开发中，当前为 M0 基础与认证）。
+现代化 AWD CTF 赛事平台（开发中，当前为 M1 赛事后端：赛事生命周期、队伍与靶机配置）。
 
 ## 环境要求
 
@@ -25,6 +25,7 @@ cp .env.example .env
 # 在 .env 中填入（示例值是空的，配置层会拒绝占位符）：
 #   SECRET_KEY=$(openssl rand -base64 32)
 #   ADMIN_BOOTSTRAP_TOKEN=$(openssl rand -hex 32)
+#   PUBLIC_HOST=127.0.0.1   # 预检要求非空，否则 preflight 的 public_host 项失败
 set -a && . ./.env && set +a
 make api
 # 另一个终端：先装前端依赖（首次或 package.json 变化后），再起 Vite
@@ -33,6 +34,86 @@ make web
 ```
 
 打开 `http://localhost:5173/setup` 完成初始化，然后登录 `/login`。
+
+## M1 赛事后端
+
+M1 打通了赛事从创建到 `ready` 的后端闭环（管理端界面在 2B）。
+
+### 功能
+
+- 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 的未知动作返回 400 `invalid_action`，当前状态不允许的已知动作返回 409 `invalid_transition`；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
+- 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态；启用的靶机若 `flag_delivery=none`，会额外给出 `warning:true` 的提示项（不影响 `ok`）。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
+- 赛事 staff：`admin`（可管理赛事）与 `referee`（只读）；平台管理员始终可管理。赛事级接口先鉴权、再判断赛事是否存在。
+- 队伍：创建、邀请码加入、成员管理；组织者仅在 `registration` 阶段可审批/驳回待审核队伍，否则返回 409 `registration_not_open`；同一用户在赛事内只能属于一支队伍。
+- CSV 导入：整批事务导入，成功后一次性返回账号凭据。
+- 靶机：镜像、端口、环境变量、资源限制、Flag 交付方式；Checker 支持 `script`（相对 `CHECKER_DIR` 的脚本，校验路径穿越、符号链接与可执行位）与 `builtin_http`（配置校验）。
+- 审计：上述写操作写入 `audit_logs`，并带 `event_id`。
+
+### API 流程示例
+
+登录后浏览器持有 `shrike_session` cookie；所有写请求还需 `X-CSRF-Token`，其值来自 `/api/auth/me`（或登录响应）的 `csrf_token`。
+
+```bash
+BASE=http://localhost:8080
+COOKIE='shrike_session=<登录得到的 cookie>'
+CSRF='<csrf_token>'
+
+# 1. 创建 draft 赛事
+curl -s -X POST "$BASE/api/admin/events" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
+  -d '{"name":"春季 AWD","registration_mode":"closed","round_duration_seconds":300,
+       "rules":{"max_team_size":4}}'
+
+# 2. 配置 script + file 靶机（checker_path 相对 CHECKER_DIR）
+curl -s -X POST "$BASE/api/admin/events/1/targets" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
+  -d '{"name":"web","image":"nginx:latest","internal_port":8080,
+       "flag_delivery":"file","flag_file_path":"/flag",
+       "checker_type":"script","checker_path":"web/check.sh",
+       "cpu_limit":0.5,"memory_mb":256,"pids_limit":128,"attack_points":50}'
+
+# 3. 导入队伍，响应即凭据 CSV
+curl -s -X POST "$BASE/api/admin/events/1/teams/import" \
+  -H 'Content-Type: text/csv' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
+  --data-binary @roster.csv -o credentials.csv
+
+# 4. 预检（只读，始终 200；ok=false 时逐项看 checks）
+curl -s -X POST "$BASE/api/admin/events/1/preflight" \
+  -H "X-CSRF-Token: $CSRF" -b "$COOKIE"
+
+# 5. 状态推进：transition 会重新预检，失败返回 400 preflight_failed + checks
+curl -s -X POST "$BASE/api/admin/events/1/transition" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
+  -d '{"action":"preflight"}'
+curl -s -X POST "$BASE/api/admin/events/1/transition" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -b "$COOKIE" \
+  -d '{"action":"ready"}'
+```
+
+### CSV 格式与凭据
+
+`roster.csv` 示例：
+
+```csv
+team_name,affiliation,captain_username,member_usernames
+Blue Team,CS,alice,bob;carol
+Red Team,EE,dave,
+```
+
+- 表头固定为 `team_name,affiliation,captain_username,member_usernames`；成员用 `;` 分隔，可为空。
+- 单批最多 500 行、200 个不重复账号：每个新账号都要做一次 argon2id 哈希，200 个账号能在 30 秒请求期限内完成。超过 500 行返回 400 `invalid_csv`（字段 `rows`）；行数合法时，超过 200 个账号返回 400 `too_many_accounts`。
+- 队名在赛事内唯一；同一用户名不能出现在多支队伍；成员数（含队长）不得超过 `rules.max_team_size`。
+- 任一行校验失败整批回滚（400 `invalid_csv`，带行号与字段），不会留下半套名单。
+- 成功返回 201 与附件 `credentials.csv`，列为 `username,password,team`：本次新建的账号带随机密码，已存在的账号密码列为空（平台不知道其原密码）。密码只在此响应出现一次，不落明文、不写审计。导入的队伍直接为 `approved`。
+
+### 相关配置
+
+- `PUBLIC_HOST`：靶机对外访问的主机名（不带协议），预检要求非空。本地 `.env.example` 中留空；生产 `deploy/docker-compose.yml` 使用 `PUBLIC_HOST: ${PUBLIC_HOST:-${PUBLIC_DOMAIN:-localhost}}`，未单独设置时依次回退到 `PUBLIC_DOMAIN`、`localhost`（与 Caddy 一致）。
+- `CHECKER_DIR`：Checker 脚本根目录，默认 `./checkers`，Compose 中只读挂载为 `/checkers`。`checker_path` 必须是相对它的路径，绝对路径、`..` 越界、指向目录或不可执行文件都会被拒绝。
+
+### 已知边界
+
+M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。这些能力由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续，管理端界面在 2B。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
 
 ## 检查
 
@@ -78,7 +159,7 @@ docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 
 ### 关于 docker.sock（安全边界）
 
-平台容器挂载了宿主机的 `/var/run/docker.sock`，供 M2 的目标编排使用（M0 尚未调用，只有 `doctor` 检查它存在）。这等价于宿主机 root 权限：能借助平台容器执行任意操作的人即可接管宿主机。
+平台容器挂载了宿主机的 `/var/run/docker.sock`，供 M2 的目标编排使用（M1 尚未调用，只有 `doctor` 检查它存在）。这等价于宿主机 root 权限：能借助平台容器执行任意操作的人即可接管宿主机。
 
 - 只把平台部署在**专用宿主机**上，不要与其它业务混部；
 - 用防火墙或内网入口限制谁能访问平台，不要把管理界面直接暴露到公网；

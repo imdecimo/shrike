@@ -11,12 +11,38 @@ import (
 type AuditLog struct {
 	ID          int64              `json:"id"`
 	ActorUserID pgtype.Int8        `json:"actor_user_id"`
+	EventID     pgtype.Int8        `json:"event_id"`
 	Action      string             `json:"action"`
 	TargetType  pgtype.Text        `json:"target_type"`
 	TargetID    pgtype.Text        `json:"target_id"`
 	Detail      []byte             `json:"detail"`
 	Ip          string             `json:"ip"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type Event struct {
+	ID                   int64              `json:"id"`
+	Name                 string             `json:"name"`
+	Description          string             `json:"description"`
+	Status               string             `json:"status"`
+	RegistrationMode     string             `json:"registration_mode"`
+	StartAt              pgtype.Timestamptz `json:"start_at"`
+	EndAt                pgtype.Timestamptz `json:"end_at"`
+	RoundDurationSeconds int32              `json:"round_duration_seconds"`
+	Rules                []byte             `json:"rules"`
+	FlagFormat           string             `json:"flag_format"`
+	PublicScoreboard     bool               `json:"public_scoreboard"`
+	ScreenToken          string             `json:"screen_token"`
+	CreatedBy            pgtype.Int8        `json:"created_by"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
+type EventStaff struct {
+	EventID   int64              `json:"event_id"`
+	UserID    int64              `json:"user_id"`
+	Role      string             `json:"role"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type Session struct {
@@ -34,6 +60,50 @@ type Setting struct {
 	Key       string             `json:"key"`
 	Value     []byte             `json:"value"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+type Target struct {
+	ID            int64              `json:"id"`
+	EventID       int64              `json:"event_id"`
+	Name          string             `json:"name"`
+	Description   string             `json:"description"`
+	Image         string             `json:"image"`
+	InternalPort  int32              `json:"internal_port"`
+	Env           []byte             `json:"env"`
+	FlagDelivery  string             `json:"flag_delivery"`
+	FlagFilePath  pgtype.Text        `json:"flag_file_path"`
+	CheckerType   string             `json:"checker_type"`
+	CheckerPath   pgtype.Text        `json:"checker_path"`
+	CheckerConfig []byte             `json:"checker_config"`
+	CpuLimit      pgtype.Numeric     `json:"cpu_limit"`
+	MemoryMb      int32              `json:"memory_mb"`
+	PidsLimit     int32              `json:"pids_limit"`
+	AttackPoints  int32              `json:"attack_points"`
+	DefensePoints pgtype.Int4        `json:"defense_points"`
+	Enabled       bool               `json:"enabled"`
+	OrderIndex    int32              `json:"order_index"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type Team struct {
+	ID          int64              `json:"id"`
+	EventID     int64              `json:"event_id"`
+	Name        string             `json:"name"`
+	LogoPath    pgtype.Text        `json:"logo_path"`
+	Affiliation string             `json:"affiliation"`
+	InviteCode  string             `json:"invite_code"`
+	Status      string             `json:"status"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type TeamMember struct {
+	TeamID    int64              `json:"team_id"`
+	UserID    int64              `json:"user_id"`
+	EventID   int64              `json:"event_id"`
+	Role      string             `json:"role"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type User struct {
