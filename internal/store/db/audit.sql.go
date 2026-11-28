@@ -36,3 +36,31 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 	)
 	return err
 }
+
+const insertEventAuditLog = `-- name: InsertEventAuditLog :exec
+INSERT INTO audit_logs (actor_user_id, event_id, action, target_type, target_id, detail, ip)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+`
+
+type InsertEventAuditLogParams struct {
+	ActorUserID pgtype.Int8 `json:"actor_user_id"`
+	EventID     pgtype.Int8 `json:"event_id"`
+	Action      string      `json:"action"`
+	TargetType  pgtype.Text `json:"target_type"`
+	TargetID    pgtype.Text `json:"target_id"`
+	Detail      []byte      `json:"detail"`
+	Ip          string      `json:"ip"`
+}
+
+func (q *Queries) InsertEventAuditLog(ctx context.Context, arg InsertEventAuditLogParams) error {
+	_, err := q.db.Exec(ctx, insertEventAuditLog,
+		arg.ActorUserID,
+		arg.EventID,
+		arg.Action,
+		arg.TargetType,
+		arg.TargetID,
+		arg.Detail,
+		arg.Ip,
+	)
+	return err
+}

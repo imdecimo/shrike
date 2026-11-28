@@ -1,0 +1,7 @@
+DROP INDEX IF EXISTS audit_logs_event_idx;
+ALTER TABLE audit_logs DROP COLUMN IF EXISTS event_id;
+DROP TABLE IF EXISTS targets;
+DROP TABLE IF EXISTS team_members;
+DROP TABLE IF EXISTS teams;
+DROP TABLE IF EXISTS event_staff;
+DROP TABLE IF EXISTS events;
