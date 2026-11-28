@@ -6,8 +6,11 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/store/storetest"
@@ -242,5 +245,72 @@ func TestEnqueueTeardownSetsKindAndPayload(t *testing.T) {
 	}
 	if p.Remove {
 		t.Fatalf("stop payload = %+v, want remove=false", p)
+	}
+}
+
+// TestResetEventArchivedAfterClaimMarksError drives the failure that happens
+// after BeginGameboxReset has already moved the row to creating: the event is
+// archived while Reset waits for the per-event lock. The row must not be left
+// in creating, or reset/provision would refuse it until a reconcile.
+func TestResetEventArchivedAfterClaimMarksError(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedServiceEvent(t, pool, "running")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+	svc := newTestService(pool, NewFake(), PortPool{Start: 47800, End: 47810})
+	box := provisionOneBox(t, svc, eventID)
+
+	var once sync.Once
+	unlock := svc.lockEvent(eventID)
+	release := func() { once.Do(unlock) }
+	defer release()
+
+	errs := make(chan error, 1)
+	go func() {
+		_, err := svc.Reset(context.Background(), box.ID)
+		errs <- err
+	}()
+
+	waitGameboxClaimed(t, pool, box.ID)
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE events SET status='archived' WHERE id=$1`, eventID); err != nil {
+		t.Fatalf("archive event: %v", err)
+	}
+	release()
+
+	select {
+	case err := <-errs:
+		if !errors.Is(err, ErrEventState) {
+			t.Fatalf("Reset error = %v, want ErrEventState", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Reset did not return")
+	}
+
+	var status string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status FROM gameboxes WHERE id=$1`, box.ID).Scan(&status); err != nil {
+		t.Fatalf("load status: %v", err)
+	}
+	if status != "error" {
+		t.Fatalf("gamebox status = %q, want error (must not stay creating)", status)
+	}
+}
+
+func waitGameboxClaimed(t *testing.T, pool *pgxpool.Pool, gameboxID int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var status string
+		if err := pool.QueryRow(context.Background(),
+			`SELECT status FROM gameboxes WHERE id=$1`, gameboxID).Scan(&status); err != nil {
+			t.Fatalf("poll status: %v", err)
+		}
+		if status == "creating" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("gamebox never reached creating, last status %q", status)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }

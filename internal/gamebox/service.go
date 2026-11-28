@@ -578,13 +578,17 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 
 	ev, err = s.q.GetEvent(ctx, claimed.EventID)
 	if err != nil {
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	if !CanReset(event.Status(ev.Status)) {
-		return ResetResult{}, fmt.Errorf("%w: %s", ErrEventState, ev.Status)
+		err := fmt.Errorf("%w: %s", ErrEventState, ev.Status)
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
 	}
 	current, err := s.q.GetGamebox(ctx, claimed.ID)
 	if err != nil {
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	if current.Status == "removed" {
@@ -592,6 +596,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	}
 	tg, err := s.q.GetTarget(ctx, claimed.TargetID)
 	if err != nil {
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	oldPort := int32From(claimed.HostPort)
@@ -697,6 +702,7 @@ func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (Tea
 				report.Errors = append(report.Errors, GameboxError{
 					GameboxID: gb.ID, Error: opErr.Error(),
 				})
+				s.log.Warn("gamebox teardown failed", "event_id", eventID, "gamebox_id", gb.ID, "remove", remove, "error", opErr)
 				continue
 			}
 		}
@@ -711,6 +717,7 @@ func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (Tea
 			if err != nil {
 				report.Failed++
 				report.Errors = append(report.Errors, GameboxError{GameboxID: gb.ID, Error: err.Error()})
+				s.log.Warn("gamebox teardown failed", "event_id", eventID, "gamebox_id", gb.ID, "remove", remove, "error", err)
 				continue
 			}
 			report.Removed++
@@ -719,6 +726,7 @@ func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (Tea
 		if err := s.q.MarkGameboxStopped(ctx, gb.ID); err != nil {
 			report.Failed++
 			report.Errors = append(report.Errors, GameboxError{GameboxID: gb.ID, Error: err.Error()})
+			s.log.Warn("gamebox teardown failed", "event_id", eventID, "gamebox_id", gb.ID, "remove", remove, "error", err)
 			continue
 		}
 		report.Stopped++
@@ -927,7 +935,12 @@ func (s *Service) HandleTeardownJob(ctx context.Context, payload json.RawMessage
 		return err
 	}
 	remove := p.Remove || ev.Status == string(event.StatusArchived)
-	_, err = s.Teardown(ctx, p.EventID, remove)
+	report, err := s.Teardown(ctx, p.EventID, remove)
+	for _, entry := range report.Errors {
+		s.log.Error("gamebox teardown job failure",
+			"event_id", p.EventID, "gamebox_id", entry.GameboxID,
+			"team", entry.Team, "target", entry.Target, "error", entry.Error)
+	}
 	return err
 }
 
