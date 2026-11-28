@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,12 +13,22 @@ import (
 	_ "time/tzdata"
 
 	"github.com/decimo/awd-arena/internal/config"
+	"github.com/decimo/awd-arena/internal/doctor"
 	"github.com/decimo/awd-arena/internal/httpapi"
 	"github.com/decimo/awd-arena/internal/store"
 	"github.com/decimo/awd-arena/internal/store/db"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "配置无效: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(doctor.Run(context.Background(), cfg, os.Stdout))
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("invalid configuration", "error", err)

@@ -1,0 +1,36 @@
+package doctor
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidatePortRange(t *testing.T) {
+	if err := validatePortRange(20000, 30000); err != nil {
+		t.Fatalf("valid range rejected: %v", err)
+	}
+	cases := [][2]int{{0, 100}, {30000, 20000}, {1024, 1024}, {1000, 70000}}
+	for _, c := range cases {
+		if err := validatePortRange(c[0], c[1]); err == nil {
+			t.Fatalf("range %d-%d should fail", c[0], c[1])
+		}
+	}
+}
+
+func TestCheckDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkDirectory(dir); err != nil {
+		t.Fatalf("existing dir rejected: %v", err)
+	}
+	if err := checkDirectory(filepath.Join(dir, "missing")); err == nil {
+		t.Fatalf("missing dir should fail")
+	}
+	f := filepath.Join(dir, "file")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDirectory(f); err == nil {
+		t.Fatalf("file path should fail")
+	}
+}
