@@ -14,16 +14,18 @@ import (
 
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/doctor"
+	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/target"
+	"github.com/decimo/shrike/internal/worker"
 )
 
 func main() {
-	// distroless 镜像没有 shell/curl，容器健康检查由二进制自身发起。
+	// 健康检查由二进制自身发起，不依赖镜像内的 curl 或 shell。
 	// 必须在 config.Load 之前处理：该子命令只需要 HTTP_ADDR。
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(runHealthcheck())
@@ -72,17 +74,50 @@ func main() {
 		os.Exit(1)
 	}
 
+	appCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	runtime, err := gamebox.NewDockerRuntime()
+	if err != nil {
+		logger.Error("docker client failed", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = runtime.Close() }()
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := runtime.Ping(pingCtx); err != nil {
+		cancelPing()
+		logger.Error("docker engine unavailable; mount /var/run/docker.sock and retry", "error", err)
+		os.Exit(1)
+	}
+	cancelPing()
+
+	gameboxService := gamebox.NewService(gamebox.ServiceConfig{
+		Pool:        pool,
+		Logger:      logger,
+		Runtime:     runtime,
+		Ports:       gamebox.PortPool{Start: int32(cfg.PortRangeStart), End: int32(cfg.PortRangeEnd)},
+		Concurrency: cfg.GameboxConcurrency,
+	})
+
 	handler := httpapi.New(httpapi.Deps{
-		Cfg:     cfg,
-		Logger:  logger,
-		Pool:    pool,
-		Queries: queries,
+		Cfg:       cfg,
+		Logger:    logger,
+		Pool:      pool,
+		Queries:   queries,
+		Gameboxes: gameboxService,
 		Preflight: preflight.Runner{
 			Queries:    queries,
 			CheckerDir: cfg.CheckerDir,
 			PublicHost: cfg.PublicHost,
 			ValidateTarget: func(row db.Target) []preflight.FieldError {
 				return targetPreflightErrors(target.ValidateDB(row, cfg.CheckerDir))
+			},
+			Probe: preflight.DockerProbe{
+				Runtime:      runtime,
+				Host:         cfg.PublicHost,
+				CheckerDir:   cfg.CheckerDir,
+				CheckTimeout: 10 * time.Second,
+				PullTimeout:  5 * time.Minute,
 			},
 		},
 	})
@@ -100,14 +135,42 @@ func main() {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	<-ctx.Done()
+	if report, err := gameboxService.ReconcileAll(appCtx); err != nil {
+		logger.Error("startup reconcile failed", "error", err)
+	} else {
+		logger.Info("startup reconcile complete",
+			"checked", report.Checked, "running", report.Running, "stopped", report.Stopped,
+			"missing", report.Missing, "errors", report.Errors, "orphans", len(report.Orphans))
+	}
+
+	jobWorker := worker.New(worker.Config{
+		Pool: pool, Logger: logger,
+		Concurrency:  cfg.WorkerConcurrency,
+		PollInterval: time.Second,
+		Lease:        time.Minute,
+		Handlers: map[string]worker.Handler{
+			gamebox.JobKindProvision: gameboxService.HandleProvisionJob,
+			gamebox.JobKindStop:      gameboxService.HandleTeardownJob,
+			gamebox.JobKindTeardown:  gameboxService.HandleTeardownJob,
+		},
+	})
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		jobWorker.Run(appCtx)
+	}()
+
+	<-appCtx.Done()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
+	}
+	select {
+	case <-workerDone:
+	case <-shutdownCtx.Done():
+		logger.Warn("worker shutdown timed out; in-flight jobs will be requeued after restart")
 	}
 }
 

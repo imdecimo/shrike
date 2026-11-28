@@ -1,10 +1,18 @@
 package doctor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestCheckDockerFailsForMissingSocket(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent/shrike-doctor.sock")
+	if err := checkDocker(context.Background()); err == nil {
+		t.Fatalf("missing docker socket should fail")
+	}
+}
 
 func TestValidatePortRange(t *testing.T) {
 	if err := validatePortRange(20000, 30000); err != nil {

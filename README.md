@@ -1,12 +1,13 @@
 # Shrike
 
-现代化 AWD CTF 赛事平台（开发中，当前为 M1 赛事后端：赛事生命周期、队伍与靶机配置）。
+现代化 AWD CTF 赛事平台（开发中，当前为 M2 靶机编排：在 M1 的赛事配置闭环之上打通容器生命周期）。
 
 ## 环境要求
 
 - Go 1.23+
 - Node.js 22+、pnpm 9+
 - PostgreSQL 16（本地由 Compose 提供）
+- Docker Engine 24+（M2 靶机容器与本地 Compose 开发数据库）
 - [sqlc](https://sqlc.dev)（`make generate` 与 `make ci` 需要）
 - [golangci-lint](https://golangci-lint.run) v2（`make lint` 与 `make ci` 需要）
 
@@ -35,9 +36,9 @@ make web
 
 打开 `http://localhost:5173/setup` 完成初始化，然后登录 `/login`。
 
-## M1 赛事后端
+## M1/M2 赛事后端
 
-M1 打通了赛事从创建到 `ready` 的后端闭环，以及配套的管理端 UI。
+M1 打通了赛事从创建到 `ready` 的后端闭环，以及配套的管理端 UI；M2 在其上补齐靶机容器编排，见下一节。
 
 ### 功能
 
@@ -111,9 +112,79 @@ Red Team,EE,dave,
 - `PUBLIC_HOST`：靶机对外访问的主机名（不带协议），预检要求非空。本地 `.env.example` 中留空；生产 `deploy/docker-compose.yml` 使用 `PUBLIC_HOST: ${PUBLIC_HOST:-${PUBLIC_DOMAIN:-localhost}}`，未单独设置时依次回退到 `PUBLIC_DOMAIN`、`localhost`（与 Caddy 一致）。
 - `CHECKER_DIR`：Checker 脚本根目录，默认 `./checkers`，Compose 中只读挂载为 `/checkers`。`checker_path` 必须是相对它的路径，绝对路径、`..` 越界、指向目录或不可执行文件都会被拒绝。
 
-### 已知边界
+### M1 边界
 
-M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。管理端 UI 同样只覆盖配置与预检，容器状态、回合、比分与 Checker 执行界面由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。容器编排、Checker 执行、端口池、对账与重置由 M2（见下文“M2 靶机编排”）提供；回合、Flag 轮换、计分、提交与实时榜单仍待后续计划。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+
+## M2 靶机编排
+
+M2 在 M1 的配置闭环上打通容器生命周期：平台按“已批准队伍 × 已启用靶机”创建 GameBox，事务性分配端口，支持单实例重置、事件级对账与归档回收。
+
+### 功能
+
+- **批量拉起**：`POST /api/admin/events/{id}/gameboxes/provision` 入队 `gamebox.provision`，立即返回 `202 {"job_id":...}`；worker 按 `GAMEBOX_CONCURRENCY` 并发创建缺失实例，已有运行实例跳过，失败实例标记 `error` 并可在下次重试。已 `stopped`/`removed` 的实例不会被自动复活，需用 reset 显式重建。
+- **实例查询**：`GET /api/admin/events/{id}/gameboxes` 返回队伍、靶机、内部端口、宿主端口、容器 ID、状态与错误；不返回 Flag 字段。
+- **单实例重置**：`POST /api/admin/gameboxes/{id}/reset` 删除旧容器并用同一端口重建；端口被外部进程占用时重新分配并返回 `port_changed:true`。并发 reset 只有一个成功，另一个返回 409 `gamebox_busy`。
+- **对账**：`POST /api/admin/events/{id}/gameboxes/reconcile` 核对容器状态与端口；平台启动时也会对 `ready/running/paused/finished` 赛事自动对账。缺失容器标记 `error`，退出的容器标记 `stopped`，孤儿容器只报告不自动删除。
+- **生命周期副作用**：`start` 入队 provision；`finish` 按 `teardown_delay_seconds` 入队延迟停止；`archive` 取消未执行的 gamebox 任务并立即回收容器、端口和事件网络。
+- **Docker 预检**：预检在配置校验之外，为每个启用靶机拉取/检查镜像、创建临时容器、写入或注入 Flag、执行 Checker，然后销毁临时容器。失败信息会带上镜像、容器或 Checker 的具体原因与容器日志尾部。
+- **持久任务**：`jobs` 表保存任务，进程重启后继续；启动时把锁定超过 5 分钟的 running 任务重新入队。
+- **Checker 执行器**：脚本 Checker 在独立进程组中运行，超时杀整个进程组；退出码 `0/1/2/3` 映射 `ok/mumble/down/error`；内置 HTTP Checker 校验状态码与正文。环境变量仅暴露白名单中的 `AWD_*`。
+
+### 新增配置
+
+- `WORKER_CONCURRENCY`（默认 4，1–32）：worker goroutine 数。
+- `GAMEBOX_CONCURRENCY`（默认 4，1–32）：单次 provision 内并发创建容器数。
+- Docker Engine 24+，平台容器必须挂载 `/var/run/docker.sock`；启动时 `Ping` 失败会直接退出。
+
+### 运行镜像
+
+- 平台运行镜像基于 Alpine，自带 `/bin/sh`、`bash`、`python3` 与 CA 证书；Checker 脚本可使用这些解释器，也可放置静态二进制（脚本的 `checker_path` 仍须相对 `CHECKER_DIR` 且可执行）。
+- 平台进程以 UID 10001 的 `shrike` 用户运行，通过 Compose 的 `group_add` 加入宿主机 docker 组；`DOCKER_GID` 必须与 `stat -c '%g' /var/run/docker.sock` 一致，否则 `docker.sock` 不可读，启动时 `Ping` 失败退出。
+- 若不想授予平台进程 docker 组，可改用 rootless Docker 或 Docker socket proxy；v1 文档只覆盖 `group_add` 方案。
+
+### API 示例
+
+```bash
+BASE=http://localhost:8080
+COOKIE='shrike_session=<...>'
+CSRF='<...>'
+
+# 入队批量拉起（事件需 ready/running/paused）
+curl -s -X POST "$BASE/api/admin/events/1/gameboxes/provision" \
+  -H "X-CSRF-Token: $CSRF" -b "$COOKIE"
+
+# 查看实例
+curl -s "$BASE/api/admin/events/1/gameboxes" -b "$COOKIE"
+
+# 重置一个实例
+curl -s -X POST "$BASE/api/admin/gameboxes/12/reset" \
+  -H "X-CSRF-Token: $CSRF" -b "$COOKIE"
+
+# 对账
+curl -s -X POST "$BASE/api/admin/events/1/gameboxes/reconcile" \
+  -H "X-CSRF-Token: $CSRF" -b "$COOKIE"
+```
+
+### 容器与端口
+
+- 每场赛事一个 bridge 网络 `awd-evt-<event_id>`；容器名 `awd-evt-<event>-t<team>-tg<target>`。
+- 容器非特权、`CapDrop: ALL`、`no-new-privileges`、`RestartPolicy: no`。
+- 端口从 `PORT_RANGE_START..PORT_RANGE_END` 事务性分配；重置优先复用原端口。
+- 归档后容器、端口分配与事件网络全部释放；未回收实例时删除赛事返回 409 `gameboxes_exist`。
+
+### M2 边界
+
+M2 尚无回合、Flag 轮换、提交校验、计分与实时榜单；`gameboxes.current_flag_*` 字段留给 M3。管理端尚未提供实例矩阵 UI，当前通过 API 操作。
+
+### Docker 集成测试
+
+```bash
+TEST_DOCKER=1 TEST_DOCKER_IMAGE=busybox:1.36 \
+  go test ./internal/gamebox -run TestDockerLifecycle -v
+```
+
+未设置 `TEST_DOCKER` 时该测试 SKIP；CI 不要求 Docker-in-Docker。
 
 ## 管理端 UI（M1）
 
@@ -185,23 +256,25 @@ openssl rand -hex 24     # POSTGRES_PASSWORD，必须 URL-safe（不含 @ : / ? 
 openssl rand -base64 32  # SECRET_KEY，至少 32 字节
 openssl rand -hex 32     # ADMIN_BOOTSTRAP_TOKEN，一次性初始化令牌
 # 再设置 PUBLIC_DOMAIN 与 PUBLIC_BASE_URL（例如 ctf.example.com 与 https://ctf.example.com）
+# 平台容器以非 root 运行，需要加入宿主机 docker 组才能读写 /var/run/docker.sock：
+export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 ```
 
 首次部署后访问 `https://<PUBLIC_DOMAIN>/setup`，用 `ADMIN_BOOTSTRAP_TOKEN` 创建第一个平台管理员。初始化完成后建议把该令牌从 `deploy/.env` 删除，再 `docker compose -f deploy/docker-compose.yml up -d` 让平台以空令牌重启（空令牌在已有管理员时是允许的）。
 
-平台、Postgres、Caddy 均配置了 `restart: unless-stopped`。平台健康检查由 `/platform healthcheck` 在容器内请求自己的 `/readyz`（distroless 镜像没有 shell/curl），Caddy 等平台健康后才启动。
+平台、Postgres、Caddy 均配置了 `restart: unless-stopped`。平台健康检查由 `/platform healthcheck` 在容器内请求自己的 `/readyz`（不依赖镜像内的 curl 或 shell），Caddy 等平台健康后才启动。
 
 生产环境的 `TRUST_PROXY=true` 只信任 Caddy 追加在 `X-Forwarded-For` 最右侧的一跳；Caddy 会剥掉客户端自带的 `X-Real-IP` 与 `True-Client-IP`，平台在任何配置下都不采信这两个头。
 
 ### 关于 docker.sock（安全边界）
 
-平台容器挂载了宿主机的 `/var/run/docker.sock`，供 M2 的目标编排使用（M1 尚未调用，只有 `doctor` 检查它存在）。这等价于宿主机 root 权限：能借助平台容器执行任意操作的人即可接管宿主机。
+平台容器挂载了宿主机的 `/var/run/docker.sock`，M2 起真正用它创建/删除靶机容器。这等价于宿主机 root 权限：能借助平台容器执行任意操作的人即可接管宿主机。
 
 - 只把平台部署在**专用宿主机**上，不要与其它业务混部；
 - 用防火墙或内网入口限制谁能访问平台，不要把管理界面直接暴露到公网；
 - 不要给平台容器追加其它宿主机权限（privileged、额外挂载等）；
-- M2 将改用 Docker socket proxy，只开放必需 API，替代直接挂载。
+- 平台进程以 UID 10001 运行，仅通过 `group_add` 获得 docker 组权限（见上文“运行镜像”）；若不想授予 docker 组，可改用 rootless Docker 或 Docker socket proxy，只开放必需 API。
 
 设计文档见 `docs/superpowers/specs/`，实施计划见 `docs/superpowers/plans/`。

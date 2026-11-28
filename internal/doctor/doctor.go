@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
+
+	"github.com/docker/docker/client"
 
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/store"
@@ -42,7 +46,8 @@ func Checks(ctx context.Context, cfg config.Config) []Check {
 		{Name: "database", Err: checkDatabase(ctx, cfg.DatabaseURL)},
 		{Name: "checker directory", Err: checkDirectory(cfg.CheckerDir)},
 		{Name: "port range", Err: validatePortRange(cfg.PortRangeStart, cfg.PortRangeEnd)},
-		{Name: "docker socket", Err: checkDockerSocket()},
+		{Name: "docker", Err: checkDocker(ctx)},
+		{Name: "port pool", Err: checkPortPool(ctx, cfg)},
 		{Name: "disk space", Err: checkDisk(cfg.UploadDir)},
 	}
 }
@@ -74,24 +79,47 @@ func validatePortRange(start, end int) error {
 	return nil
 }
 
-func checkDockerSocket() error {
-	host := os.Getenv("DOCKER_HOST")
-	if host == "" {
-		host = "unix:///var/run/docker.sock"
-	}
-	u, err := url.Parse(host)
+func checkDocker(ctx context.Context) error {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		return err
 	}
-	if u.Scheme != "unix" {
-		return fmt.Errorf("only unix:// docker socket is supported in M0, got %s", host)
+	defer func() { _ = cli.Close() }()
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := cli.Ping(pingCtx); err != nil {
+		return err
 	}
-	info, err := os.Stat(u.Path)
+	version, err := cli.ServerVersion(pingCtx)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("%s is not a socket", u.Path)
+	major, _, _ := strings.Cut(version.Version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return fmt.Errorf("无法解析 Docker 版本 %q", version.Version)
+	}
+	if n < 24 {
+		return fmt.Errorf("docker %s 版本过低，需要 24+", version.Version)
+	}
+	return nil
+}
+
+func checkPortPool(ctx context.Context, cfg config.Config) error {
+	pool, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	var used int64
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM port_allocations WHERE port BETWEEN $1 AND $2`,
+		cfg.PortRangeStart, cfg.PortRangeEnd).Scan(&used); err != nil {
+		return err
+	}
+	total := int64(cfg.PortRangeEnd - cfg.PortRangeStart + 1)
+	if used >= total {
+		return fmt.Errorf("端口池 %d-%d 已耗尽", cfg.PortRangeStart, cfg.PortRangeEnd)
 	}
 	return nil
 }
