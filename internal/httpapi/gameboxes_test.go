@@ -35,7 +35,7 @@ func newGameboxTestEnv(t *testing.T) gameboxTestEnv {
 	q := db.New(pool)
 	fake := gamebox.NewFake()
 	svc := gamebox.NewService(gamebox.ServiceConfig{
-		Pool: pool, Runtime: fake, Ports: gamebox.PortPool{Start: 48000, End: 48020},
+		Pool: pool, Runtime: fake, Ports: gamebox.PortPool{Start: 19200, End: 19220},
 		Concurrency: 2, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	h := New(Deps{

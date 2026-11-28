@@ -13,7 +13,7 @@ func TestReconcileMarksMissingStoppedAndOrphans(t *testing.T) {
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	seedTeam(t, pool, eventID, "Red", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47200, End: 47210})
+	svc := newTestService(pool, fake, PortPool{Start: 19000, End: 19010})
 	if _, err := svc.Provision(context.Background(), eventID); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -48,10 +48,10 @@ func TestReconcileFixesPortMismatch(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47300, End: 47310})
+	svc := newTestService(pool, fake, PortPool{Start: 19020, End: 19030})
 	box := provisionOneBox(t, svc, eventID)
 
-	newPort := int32(47305)
+	newPort := int32(19025)
 	if err := fake.SetHostPort(box.ContainerID, newPort); err != nil {
 		t.Fatalf("set host port: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestReconcileReportsOrphanContainers(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47400, End: 47410})
+	svc := newTestService(pool, fake, PortPool{Start: 19040, End: 19050})
 	provisionOneBox(t, svc, eventID)
 	orphanSpec := Spec{EventID: eventID, TeamID: 999, TargetID: 999, Image: "nginx:latest", InternalPort: 80}
 	if _, err := fake.Create(context.Background(), orphanSpec); err != nil {
@@ -104,7 +104,7 @@ func TestReconcileMarksStaleCreatingAsError(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, targetID := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 47600, End: 47610})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19060, End: 19070})
 	// Simulate a crash after BeginGameboxProvision but before container create.
 	box := m2SeedGamebox(t, pool, eventID, targetID, "stale")
 	if _, err := pool.Exec(context.Background(),
@@ -134,7 +134,7 @@ func TestReconcileAllSkipsDraftEvents(t *testing.T) {
 	readyID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, readyID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47500, End: 47510})
+	svc := newTestService(pool, fake, PortPool{Start: 19080, End: 19090})
 	if _, err := svc.Provision(context.Background(), readyID); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}

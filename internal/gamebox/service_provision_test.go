@@ -62,7 +62,7 @@ func TestProvisionCreatesOnlyApprovedTeamsAndEnabledTargets(t *testing.T) {
 	}
 
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46000, End: 46010})
+	svc := newTestService(pool, fake, PortPool{Start: 19000, End: 19010})
 	report, err := svc.Provision(context.Background(), eventID)
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
@@ -100,7 +100,7 @@ func TestProvisionIsIdempotent(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46100, End: 46110})
+	svc := newTestService(pool, fake, PortPool{Start: 19020, End: 19030})
 
 	if _, err := svc.Provision(context.Background(), eventID); err != nil {
 		t.Fatalf("first Provision: %v", err)
@@ -121,7 +121,7 @@ func TestProvisionRejectsDraftEvent(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, _ := seedServiceEvent(t, pool, "draft")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 46200, End: 46210})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19040, End: 19050})
 	if _, err := svc.Provision(context.Background(), eventID); !errors.Is(err, ErrEventState) {
 		t.Fatalf("Provision draft error = %v, want ErrEventState", err)
 	}
@@ -141,7 +141,7 @@ func TestProvisionPartialFailureMarksErrorAndRetries(t *testing.T) {
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
 	fake.CreateErr = errors.New("docker down")
-	svc := newTestService(pool, fake, PortPool{Start: 46300, End: 46310})
+	svc := newTestService(pool, fake, PortPool{Start: 19060, End: 19070})
 
 	report, err := svc.Provision(context.Background(), eventID)
 	if err == nil {
@@ -174,7 +174,7 @@ func TestProvisionPortExhaustionMarksError(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	seedTeam(t, pool, eventID, "Red", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 46400, End: 46400})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19080, End: 19080})
 
 	report, err := svc.Provision(context.Background(), eventID)
 	if err == nil {
@@ -197,7 +197,7 @@ func TestProvisionWritesAuditLogs(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 46500, End: 46510})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19100, End: 19110})
 	if _, err := svc.Provision(context.Background(), eventID); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestProvisionReallocatesOnPortConflict(t *testing.T) {
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
 	rt := &portConflictRuntime{Fake: fake, fail: true}
-	svc := newTestService(pool, rt, PortPool{Start: 46600, End: 46610})
+	svc := newTestService(pool, rt, PortPool{Start: 19120, End: 19130})
 
 	report, err := svc.Provision(context.Background(), eventID)
 	if err != nil {
@@ -261,8 +261,8 @@ func TestProvisionReallocatesOnPortConflict(t *testing.T) {
 	if len(boxes) != 1 || boxes[0].Status != "running" || boxes[0].HostPort == nil {
 		t.Fatalf("gamebox = %+v, want running with port", boxes)
 	}
-	if *boxes[0].HostPort != 46601 {
-		t.Fatalf("host_port = %d, want 46601 (reallocated after conflict)", *boxes[0].HostPort)
+	if *boxes[0].HostPort != 19121 {
+		t.Fatalf("host_port = %d, want 19121 (reallocated after conflict)", *boxes[0].HostPort)
 	}
 	if fake.CreateCalls() != 1 {
 		t.Fatalf("successful Create calls = %d, want 1", fake.CreateCalls())
@@ -281,8 +281,8 @@ func TestProvisionReallocatesOnPortConflict(t *testing.T) {
 		}
 		ports = append(ports, port)
 	}
-	if len(ports) != 1 || ports[0] != 46601 {
-		t.Fatalf("port allocations = %v, want [46601]", ports)
+	if len(ports) != 1 || ports[0] != 19121 {
+		t.Fatalf("port allocations = %v, want [19121]", ports)
 	}
 }
 
@@ -291,7 +291,7 @@ func TestProvisionConcurrentCallsCreateOneGamebox(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46700, End: 46710})
+	svc := newTestService(pool, fake, PortPool{Start: 19140, End: 19150})
 
 	reports := make([]ProvisionReport, 2)
 	errs := make([]error, 2)

@@ -33,7 +33,7 @@ func TestResetReusesPortAndReplacesContainer(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46600, End: 46610})
+	svc := newTestService(pool, fake, PortPool{Start: 19120, End: 19130})
 	before := provisionOneBox(t, svc, eventID)
 
 	res, err := svc.Reset(context.Background(), before.ID)
@@ -60,7 +60,7 @@ func TestResetReallocatesWhenPortIsBusy(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46700, End: 46710})
+	svc := newTestService(pool, fake, PortPool{Start: 19140, End: 19150})
 	before := provisionOneBox(t, svc, eventID)
 
 	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(int(*before.HostPort)))
@@ -83,7 +83,7 @@ func TestResetConcurrentOnlyOneWins(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 46800, End: 46810})
+	svc := newTestService(pool, fake, PortPool{Start: 19160, End: 19170})
 	before := provisionOneBox(t, svc, eventID)
 
 	errs := make(chan error, 2)
@@ -114,7 +114,7 @@ func TestResetRejectsCreatingGamebox(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 46900, End: 46910})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19180, End: 19190})
 	box := provisionOneBox(t, svc, eventID)
 	if _, err := pool.Exec(context.Background(),
 		`UPDATE gameboxes SET status='creating' WHERE id=$1`, box.ID); err != nil {
@@ -130,7 +130,7 @@ func TestTeardownStopThenRemove(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47000, End: 47010})
+	svc := newTestService(pool, fake, PortPool{Start: 19200, End: 19210})
 	box := provisionOneBox(t, svc, eventID)
 
 	report, err := svc.Teardown(context.Background(), eventID, false)
@@ -177,7 +177,7 @@ func TestTeardownArchivedJobForcesRemove(t *testing.T) {
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
-	svc := newTestService(pool, fake, PortPool{Start: 47100, End: 47110})
+	svc := newTestService(pool, fake, PortPool{Start: 19220, End: 19230})
 	provisionOneBox(t, svc, eventID)
 	if _, err := pool.Exec(context.Background(),
 		`UPDATE events SET status='archived' WHERE id=$1`, eventID); err != nil {
@@ -197,7 +197,7 @@ func TestHandleProvisionJobProvisions(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, _ := seedServiceEvent(t, pool, "ready")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 47700, End: 47710})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19240, End: 19250})
 
 	payload := []byte(`{"event_id":` + strconv.FormatInt(eventID, 10) + `}`)
 	if err := svc.HandleProvisionJob(context.Background(), payload); err != nil {
@@ -256,7 +256,7 @@ func TestResetEventArchivedAfterClaimMarksError(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, _ := seedServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
-	svc := newTestService(pool, NewFake(), PortPool{Start: 47800, End: 47810})
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19260, End: 19270})
 	box := provisionOneBox(t, svc, eventID)
 
 	var once sync.Once

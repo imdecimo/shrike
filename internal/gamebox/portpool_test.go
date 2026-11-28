@@ -64,14 +64,14 @@ func testAllocate(pool *pgxpool.Pool, p PortPool, eventID, gameboxID int64) (int
 func TestPortPoolAllocatesSequentiallyAndReusesReleasedPort(t *testing.T) {
 	pool := storetest.NewDB(t)
 	eventID, targetID := m2SeedEventTarget(t, pool)
-	p := PortPool{Start: 45600, End: 45602}
+	p := PortPool{Start: 19280, End: 19282}
 	ids := []int64{
 		m2SeedGamebox(t, pool, eventID, targetID, "a"),
 		m2SeedGamebox(t, pool, eventID, targetID, "b"),
 		m2SeedGamebox(t, pool, eventID, targetID, "c"),
 		m2SeedGamebox(t, pool, eventID, targetID, "d"),
 	}
-	for i, want := range []int32{45600, 45601, 45602} {
+	for i, want := range []int32{19280, 19281, 19282} {
 		got, err := testAllocate(pool, p, eventID, ids[i])
 		if err != nil {
 			t.Fatalf("allocate %d: %v", i, err)
@@ -99,8 +99,8 @@ func TestPortPoolAllocatesSequentiallyAndReusesReleasedPort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reallocate: %v", err)
 	}
-	if got != 45601 {
-		t.Fatalf("reallocated port = %d, want 45601", got)
+	if got != 19281 {
+		t.Fatalf("reallocated port = %d, want 19281", got)
 	}
 }
 
@@ -112,7 +112,7 @@ func TestPortPoolConcurrentAllocationsAreUnique(t *testing.T) {
 	for i := 0; i < n; i++ {
 		ids[i] = m2SeedGamebox(t, pool, eventID, targetID, "team-"+string(rune('a'+i)))
 	}
-	p := PortPool{Start: 45700, End: 45707}
+	p := PortPool{Start: 19300, End: 19307}
 	ports := make(chan int32, n)
 	errs := make(chan error, n)
 	var wg sync.WaitGroup
@@ -165,21 +165,21 @@ func TestPortPoolRejectsInvalidGamebox(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := (PortPool{Start: 45800, End: 45801}).Allocate(ctx, tx, eventID, 0); err == nil {
+	if _, err := (PortPool{Start: 19320, End: 19321}).Allocate(ctx, tx, eventID, 0); err == nil {
 		t.Fatalf("allocation without gamebox id should fail")
 	}
 }
 
 func TestPortFree(t *testing.T) {
-	if !PortFree(45999) {
-		t.Skip("45999 is occupied on this host; skipping port-free assertion")
+	if !PortFree(19340) {
+		t.Skip("19340 is occupied on this host; skipping port-free assertion")
 	}
-	ln, err := net.Listen("tcp", "0.0.0.0:45999")
+	ln, err := net.Listen("tcp", "0.0.0.0:19340")
 	if err != nil {
-		t.Skipf("cannot bind 45999: %v", err)
+		t.Skipf("cannot bind 19340: %v", err)
 	}
 	defer func() { _ = ln.Close() }()
-	if PortFree(45999) {
+	if PortFree(19340) {
 		t.Fatalf("bound port reported free")
 	}
 }
