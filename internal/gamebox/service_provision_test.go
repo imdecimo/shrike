@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -216,5 +217,121 @@ func TestProvisionWritesAuditLogs(t *testing.T) {
 	}
 	if len(actions) != 1 || actions[0] != "gamebox.created" {
 		t.Fatalf("audit actions = %v, want [gamebox.created]", actions)
+	}
+}
+
+// portConflictRuntime rejects the first Create the way Docker reports a host
+// port that another process already holds; later calls go to the Fake.
+type portConflictRuntime struct {
+	*Fake
+	mu   sync.Mutex
+	fail bool
+}
+
+func (r *portConflictRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
+	r.mu.Lock()
+	fail := r.fail
+	r.fail = false
+	r.mu.Unlock()
+	if fail {
+		return Handle{}, errors.New("ports are not available: port is already allocated")
+	}
+	return r.Fake.Create(ctx, spec)
+}
+
+func TestProvisionReallocatesOnPortConflict(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+	fake := NewFake()
+	rt := &portConflictRuntime{Fake: fake, fail: true}
+	svc := newTestService(pool, rt, PortPool{Start: 46600, End: 46610})
+
+	report, err := svc.Provision(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if report.Created != 1 || report.Failed != 0 {
+		t.Fatalf("report = %+v, want 1 created", report)
+	}
+	boxes, err := svc.List(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(boxes) != 1 || boxes[0].Status != "running" || boxes[0].HostPort == nil {
+		t.Fatalf("gamebox = %+v, want running with port", boxes)
+	}
+	if *boxes[0].HostPort != 46601 {
+		t.Fatalf("host_port = %d, want 46601 (reallocated after conflict)", *boxes[0].HostPort)
+	}
+	if fake.CreateCalls() != 1 {
+		t.Fatalf("successful Create calls = %d, want 1", fake.CreateCalls())
+	}
+	var ports []int32
+	rows, err := pool.Query(context.Background(),
+		`SELECT port FROM port_allocations WHERE gamebox_id=$1 ORDER BY port`, boxes[0].ID)
+	if err != nil {
+		t.Fatalf("query allocations: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var port int32
+		if err := rows.Scan(&port); err != nil {
+			t.Fatalf("scan port: %v", err)
+		}
+		ports = append(ports, port)
+	}
+	if len(ports) != 1 || ports[0] != 46601 {
+		t.Fatalf("port allocations = %v, want [46601]", ports)
+	}
+}
+
+func TestProvisionConcurrentCallsCreateOneGamebox(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+	fake := NewFake()
+	svc := newTestService(pool, fake, PortPool{Start: 46700, End: 46710})
+
+	reports := make([]ProvisionReport, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			reports[i], errs[i] = svc.Provision(context.Background(), eventID)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	created, skipped := 0, 0
+	for i, report := range reports {
+		if errs[i] != nil {
+			t.Fatalf("Provision %d: %v", i, errs[i])
+		}
+		created += report.Created
+		skipped += report.Skipped
+	}
+	if created != 1 || skipped != 1 {
+		t.Fatalf("reports = %+v, want exactly one created and one skipped", reports)
+	}
+	if fake.CreateCalls() != 1 {
+		t.Fatalf("Create calls = %d, want 1", fake.CreateCalls())
+	}
+	var boxes, allocations int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM gameboxes WHERE event_id=$1`, eventID).Scan(&boxes); err != nil {
+		t.Fatalf("count gameboxes: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM port_allocations WHERE event_id=$1`, eventID).Scan(&allocations); err != nil {
+		t.Fatalf("count allocations: %v", err)
+	}
+	if boxes != 1 || allocations != 1 {
+		t.Fatalf("gameboxes = %d, allocations = %d, want 1 and 1", boxes, allocations)
 	}
 }

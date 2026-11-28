@@ -32,6 +32,15 @@ const (
 	JobKindTeardown  = "gamebox.teardown"
 )
 
+const finalizeTimeout = 5 * time.Second
+
+// finalizeContext is a fresh bounded context for the DB writes that follow a
+// Docker call. The caller's cancellation must not strand a gamebox in
+// status=creating: Provision skips creating rows, so they would never retry.
+func finalizeContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), finalizeTimeout)
+}
+
 type ProvisionPayload struct {
 	EventID int64 `json:"event_id"`
 }
@@ -216,18 +225,21 @@ func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport
 		go func(gbID int64, teamName, targetName string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if err := s.provisionOne(ctx, gbID); err != nil {
-				mu.Lock()
+			created, err := s.provisionOne(ctx, gbID)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
 				report.Failed++
 				report.Errors = append(report.Errors, GameboxError{
 					GameboxID: gbID, Team: teamName, Target: targetName, Error: err.Error(),
 				})
-				mu.Unlock()
 				return
 			}
-			mu.Lock()
-			report.Created++
-			mu.Unlock()
+			if created {
+				report.Created++
+				return
+			}
+			report.Skipped++
 		}(gb.ID, p.team.Name, p.target.Name)
 	}
 	wg.Wait()
@@ -238,21 +250,24 @@ func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport
 	return report, nil
 }
 
-func (s *Service) provisionOne(ctx context.Context, gameboxID int64) error {
+// provisionOne drives one gamebox row to running. It reports whether this call
+// created the container; a lost claim or an already-running container is a
+// skip, not a creation.
+func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, error) {
 	gb, err := s.q.GetGamebox(ctx, gameboxID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ev, err := s.q.GetEvent(ctx, gb.EventID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !CanProvision(event.Status(ev.Status)) {
-		return fmt.Errorf("%w: %s", ErrEventState, ev.Status)
+		return false, fmt.Errorf("%w: %s", ErrEventState, ev.Status)
 	}
 	tg, err := s.q.GetTarget(ctx, gb.TargetID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if gb.ContainerID.Valid {
@@ -263,47 +278,49 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) error {
 		st, inspectErr := s.rt.Inspect(ctx, handle)
 		switch {
 		case inspectErr == nil && st.Running:
-			return s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
+			fctx, cancel := finalizeContext()
+			defer cancel()
+			return false, s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 				ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
 			})
 		case inspectErr != nil && !errors.Is(inspectErr, ErrNotFound):
-			return inspectErr
+			return false, inspectErr
 		}
 	}
 
 	claimed, err := s.q.BeginGameboxProvision(ctx, gameboxID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if claimed.ContainerID.Valid {
 		handle := Handle{ContainerID: claimed.ContainerID.String, InternalPort: tg.InternalPort}
 		if err := s.rt.Remove(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
-			s.failGamebox(ctx, gameboxID, err)
-			return err
+			s.failGamebox(gameboxID, err)
+			return false, err
 		}
 	}
 
 	network, err := s.rt.EnsureNetwork(ctx, gb.EventID)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
 	if _, err := s.rt.EnsureImage(ctx, tg.Image); err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
 	port, _, err := s.ensurePort(ctx, claimed)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
 	spec, err := buildSpec(claimed, tg, network, port)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
 
 	handle, err := s.rt.Create(ctx, spec)
@@ -315,20 +332,22 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) error {
 		}
 	}
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
-	if err := s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
+	fctx, cancel := finalizeContext()
+	defer cancel()
+	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
 	}); err != nil {
-		s.failGamebox(ctx, gameboxID, err)
-		return err
+		s.failGamebox(gameboxID, err)
+		return false, err
 	}
-	s.audit(ctx, gb.EventID, gameboxID, "gamebox.created", map[string]any{
+	s.audit(gb.EventID, gameboxID, "gamebox.created", map[string]any{
 		"container_id": handle.ContainerID,
 		"host_port":    handle.HostPort,
 	})
-	return nil
+	return true, nil
 }
 
 func buildSpec(gb db.Gamebox, tg db.Target, network string, port int32) (Spec, error) {
@@ -371,58 +390,59 @@ func (s *Service) ensurePort(ctx context.Context, gb db.Gamebox) (int32, bool, e
 			}
 		}
 		if owned && PortFree(port) {
-			return port, false, nil
-		}
-		if err := s.inTx(ctx, func(tx pgx.Tx) error {
-			return s.ports.Release(ctx, tx, gb.ID)
-		}); err != nil {
-			return 0, false, err
+			return port, true, nil
 		}
 	}
-
-	var port int32
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		allocated, err := s.ports.Allocate(ctx, tx, gb.EventID, gb.ID)
-		if err != nil {
-			return err
-		}
-		port = allocated
-		_, err = tx.Exec(ctx, `UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, allocated)
-		return err
-	})
-	return port, gb.HostPort.Valid, err
+	port, err := s.allocatePort(ctx, gb)
+	return port, false, err
 }
 
-func (s *Service) reallocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
+// allocatePort hands the gamebox a fresh port in one transaction. The new
+// allocation is inserted before stale rows are deleted: PortPool.Allocate
+// returns the lowest free port, so releasing first would hand back the very
+// port Docker just rejected.
+func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
 	var port int32
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := s.ports.Release(ctx, tx, gb.ID); err != nil {
-			return err
-		}
 		allocated, err := s.ports.Allocate(ctx, tx, gb.EventID, gb.ID)
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM port_allocations WHERE gamebox_id=$1 AND port<>$2`, gb.ID, allocated); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, allocated); err != nil {
+			return err
+		}
 		port = allocated
-		_, err = tx.Exec(ctx, `UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, allocated)
-		return err
+		return nil
 	})
 	return port, err
 }
 
-func (s *Service) failGamebox(ctx context.Context, gameboxID int64, cause error) {
+func (s *Service) reallocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
+	return s.allocatePort(ctx, gb)
+}
+
+func (s *Service) failGamebox(gameboxID int64, cause error) {
 	msg := truncate(cause.Error(), 1024)
+	ctx, cancel := finalizeContext()
+	defer cancel()
 	if err := s.q.SetGameboxError(ctx, db.SetGameboxErrorParams{ID: gameboxID, LastError: msg}); err != nil {
 		s.log.Error("mark gamebox error failed", "gamebox_id", gameboxID, "error", err)
 	}
 	s.log.Warn("gamebox operation failed", "gamebox_id", gameboxID, "error", cause)
 }
 
-func (s *Service) audit(ctx context.Context, eventID, gameboxID int64, action string, detail any) {
+func (s *Service) audit(eventID, gameboxID int64, action string, detail any) {
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		raw = []byte(`{"error":"detail_marshal_failed"}`)
 	}
+	ctx, cancel := finalizeContext()
+	defer cancel()
 	err = s.q.InsertEventAuditLog(ctx, db.InsertEventAuditLogParams{
 		EventID:    pgtype.Int8{Int64: eventID, Valid: true},
 		Action:     action,
@@ -440,7 +460,11 @@ func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() {
+		rctx, cancel := finalizeContext()
+		defer cancel()
+		_ = tx.Rollback(rctx)
+	}()
 	if err := fn(tx); err != nil {
 		return err
 	}
