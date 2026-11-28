@@ -1,4 +1,4 @@
-.PHONY: dev api web test build lint
+.PHONY: dev api web test test-fast build lint
 
 dev: api
 
@@ -9,6 +9,9 @@ web:
 	pnpm -C web dev
 
 test:
+	go test -p 1 ./...
+
+test-fast:
 	go test ./...
 
 build:
