@@ -37,13 +37,13 @@ make web
 
 ## M1 赛事后端
 
-M1 打通了赛事从创建到 `ready` 的后端闭环（管理端界面在 2B）。
+M1 打通了赛事从创建到 `ready` 的后端闭环，以及配套的管理端 UI。
 
 ### 功能
 
 - 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 的未知动作返回 400 `invalid_action`，当前状态不允许的已知动作返回 409 `invalid_transition`；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
 - 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态；启用的靶机若 `flag_delivery=none`，会额外给出 `warning:true` 的提示项（不影响 `ok`）。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
-- 赛事 staff：`admin`（可管理赛事）与 `referee`（只读）；平台管理员始终可管理。赛事级接口先鉴权、再判断赛事是否存在。
+- 赛事 staff：`admin`（可管理该赛事）与 `referee`（只读，可查看赛事、靶机、队伍与 Staff 列表，任何写请求返回 403）；平台管理员始终可管理。新建/删除赛事与增删 Staff 仅限平台管理员。赛事级接口先鉴权、再判断赛事是否存在。
 - 队伍：创建、邀请码加入、成员管理；组织者仅在 `registration` 阶段可审批/驳回待审核队伍，否则返回 409 `registration_not_open`；同一用户在赛事内只能属于一支队伍。
 - CSV 导入：整批事务导入，成功后一次性返回账号凭据。
 - 靶机：镜像、端口、环境变量、资源限制、Flag 交付方式；Checker 支持 `script`（相对 `CHECKER_DIR` 的脚本，校验路径穿越、符号链接与可执行位）与 `builtin_http`（配置校验）。
@@ -113,7 +113,45 @@ Red Team,EE,dave,
 
 ### 已知边界
 
-M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。这些能力由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续，管理端界面在 2B。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+M1 只做配置与校验：不创建靶机容器、不生成 Flag、不产生回合、不执行 Checker。管理端 UI 同样只覆盖配置与预检，容器状态、回合、比分与 Checker 执行界面由 M2（Docker 编排、Checker 执行、端口池、对账与重置）与 2C 接续。`internal/httpapi/m1_flow_test.go` 是覆盖“建赛 → 配靶机 → 导入队伍 → 预检 → ready”的可重复验收测试。
+
+## 管理端 UI（M1）
+
+前端代码在 `web/`（React 19 + TanStack Router/Query + Tailwind），`pnpm -C web build` 的产物输出到 `internal/webui/dist` 并由 Go 服务内嵌：开发时用 Vite（`make web`，默认代理 `:8080`），生产/验收时直接访问平台端口即可，无需单独部署前端。
+
+### 路由
+
+| 路由 | 说明 |
+|---|---|
+| `/setup` | 首次初始化：用 `ADMIN_BOOTSTRAP_TOKEN` 创建第一个平台管理员 |
+| `/login` | 登录；已有会话时会自动带上 CSRF 令牌 |
+| `/admin` | 控制台入口，链接到赛事管理 |
+| `/admin/events` | 赛事列表；平台管理员可内联创建，其他 Staff 只看到自己参与的赛事与只读提示 |
+| `/admin/events/{id}` | 赛事详情：概览 / 靶机 / 队伍 / Staff 四个 tab |
+
+### 能力
+
+- **赛事列表**：状态、报名模式、回合时长与开始时间；只有平台管理员能看到“新建赛事”，其他账号看到只读提示与自己的 Staff 赛事；创建成功后直接进入详情，后端字段错误逐项显示。
+- **概览**：状态徽章与当前允许的生命周期动作（仅平台管理员或该赛事 admin 可见）；`运行预检` 只读展示逐项报告（不改变状态），`运行预检并进入预检态` 失败时保留 `checks` 报告；设置表单仅在 `draft` 且当前账号有管理权限时可编辑，其余情况只读。
+- **靶机**：仅 `draft` 且有管理权限可新增/编辑/删除；支持 `script` 与 `builtin_http` Checker，环境变量与 `checker_config` 在提交前做 JSON 校验，后端字段错误逐项显示；无权限或非草稿状态隐藏编辑入口并显示只读提示，权限收紧后已打开的编辑器会自动关闭。
+- **队伍**：有管理权限时 `draft` / `registration` 可导入 CSV，`registration` 可通过/拒绝待审核队伍；导入成功自动下载 `credentials.csv`，下载失败会提示“队伍已导入，但凭据文件下载失败”并提供“重新下载凭据”按钮；导入失败显示后端返回的行号与字段错误；裁判或其他状态只读。
+- **Staff**：平台管理员按已注册用户名添加/删除 event `admin` 或 `referee`，列表显示角色；其他账号只读。
+- UI 的隐藏与只读只是提示；所有写操作仍由后端鉴权、状态机与 `draft` 约束兜底，直接调用 API 会得到 403 或 409。
+
+### 角色可见性
+
+- **平台管理员**：创建/删除赛事、管理 Staff，并拥有全部赛事的管理权限。
+- **赛事 admin**（Staff 角色 `admin`）：管理该赛事的设置、靶机、队伍、CSV 导入、预检与生命周期；不能创建或删除赛事，也不能增删 Staff。
+- **赛事 referee**（Staff 角色 `referee`）：可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页显示只读提示并隐藏所有写操作（包括 `运行预检`），直接用 API 写会返回 403。
+- 非 Staff 访问详情显示“无权访问”；赛事不存在时显示“赛事不存在”。赛事列表按后端返回，非平台管理员只看到自己作为 Staff 参与的赛事。
+
+### CSV 导入与凭据
+
+导入表头固定为 `team_name,affiliation,captain_username,member_usernames`，成员用 `;` 分隔、可为空；单批最多 500 行 / 200 个账号（详见上文“CSV 格式与凭据”）。成功后浏览器下载 `credentials.csv`（`username,password,team`）：新账号带随机密码，已存在账号密码列为空，密码只在这一次响应中出现。
+
+### M1 边界
+
+UI 只覆盖 M1 的配置与预检闭环：不展示容器、端口、回合、比分、Flag 下发与 Checker 执行结果，也没有开赛倒计时或实时榜单。这些界面随 M2 / 2C 接入。
 
 ## 检查
 

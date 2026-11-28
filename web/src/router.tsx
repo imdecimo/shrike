@@ -3,6 +3,8 @@ import { Root } from './components/AppShell'
 import { ErrorState } from './components/ErrorState'
 import { useMe, useSetupStatus } from './lib/auth'
 import { AdminPage } from './pages/AdminPage'
+import { EventDetailPage } from './pages/admin/EventDetailPage'
+import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
 import { SetupPage } from './pages/SetupPage'
 
@@ -59,8 +61,27 @@ const adminRoute = createRoute({
   component: AdminPage,
 })
 
+const adminEventsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events',
+  component: EventsPage,
+})
+
+const adminEventDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events/$eventId',
+  component: EventDetailPage,
+})
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([indexRoute, loginRoute, setupRoute, adminRoute]),
+  routeTree: rootRoute.addChildren([
+    indexRoute,
+    loginRoute,
+    setupRoute,
+    adminRoute,
+    adminEventsRoute,
+    adminEventDetailRoute,
+  ]),
 })
 
 declare module '@tanstack/react-router' {

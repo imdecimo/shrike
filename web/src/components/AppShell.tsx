@@ -1,13 +1,26 @@
 import { Link, Outlet } from '@tanstack/react-router'
 import { Toaster } from '@/components/ui/sonner'
 
+const navLinkClass =
+  'text-slate-300 transition-colors hover:text-cyan-300 data-[status=active]:text-cyan-300'
+
 export function Root() {
   return (
     <div className="min-h-full">
       <header className="border-b border-white/10 px-6 py-4">
-        <Link to="/admin" className="text-lg font-semibold tracking-wide text-cyan-300">
-          Shrike
-        </Link>
+        <div className="mx-auto flex w-full max-w-6xl items-center gap-8">
+          <Link to="/admin" className="text-lg font-semibold tracking-wide text-cyan-300">
+            Shrike
+          </Link>
+          <nav className="flex items-center gap-5 text-sm">
+            <Link to="/admin" activeOptions={{ exact: true }} className={navLinkClass}>
+              控制台
+            </Link>
+            <Link to="/admin/events" className={navLinkClass}>
+              赛事
+            </Link>
+          </nav>
+        </div>
       </header>
       <main className="mx-auto w-full max-w-6xl p-6">
         <Outlet />

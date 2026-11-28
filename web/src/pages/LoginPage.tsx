@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api, ApiError } from '@/lib/api'
+import { useMe } from '@/lib/auth'
 
 export function LoginPage() {
   const [username, setUsername] = useState('')
@@ -13,6 +14,8 @@ export function LoginPage() {
   const [error, setError] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  // 已有会话时 /api/auth/login 也要求 CSRF，这里先加载 me 以取到令牌；未登录会得到 401。
+  const me = useMe()
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -46,7 +49,9 @@ export function LoginPage() {
               <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
             </div>
             {error && <p className="text-sm text-red-400">{error}</p>}
-            <Button type="submit" className="w-full">登录</Button>
+            <Button type="submit" className="w-full" disabled={me.isLoading}>
+              登录
+            </Button>
           </form>
           <p className="mt-4 text-center text-sm text-slate-400">
             <Link to="/setup" className="text-cyan-300 hover:underline">
