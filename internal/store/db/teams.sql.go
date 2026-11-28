@@ -308,6 +308,23 @@ func (q *Queries) ListTeamsByEvent(ctx context.Context, eventID int64) ([]ListTe
 	return items, nil
 }
 
+const updatePendingTeamStatus = `-- name: UpdatePendingTeamStatus :execrows
+UPDATE teams SET status=$2, updated_at=now() WHERE id=$1 AND status='pending'
+`
+
+type UpdatePendingTeamStatusParams struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+func (q *Queries) UpdatePendingTeamStatus(ctx context.Context, arg UpdatePendingTeamStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePendingTeamStatus, arg.ID, arg.Status)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateTeam = `-- name: UpdateTeam :exec
 UPDATE teams SET name=$2, affiliation=$3, updated_at=now() WHERE id=$1
 `
@@ -320,19 +337,5 @@ type UpdateTeamParams struct {
 
 func (q *Queries) UpdateTeam(ctx context.Context, arg UpdateTeamParams) error {
 	_, err := q.db.Exec(ctx, updateTeam, arg.ID, arg.Name, arg.Affiliation)
-	return err
-}
-
-const updateTeamStatus = `-- name: UpdateTeamStatus :exec
-UPDATE teams SET status=$2, updated_at=now() WHERE id=$1
-`
-
-type UpdateTeamStatusParams struct {
-	ID     int64  `json:"id"`
-	Status string `json:"status"`
-}
-
-func (q *Queries) UpdateTeamStatus(ctx context.Context, arg UpdateTeamStatusParams) error {
-	_, err := q.db.Exec(ctx, updateTeamStatus, arg.ID, arg.Status)
 	return err
 }

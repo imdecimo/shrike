@@ -19,8 +19,8 @@ FROM teams t WHERE t.event_id=$1 ORDER BY t.created_at;
 -- name: UpdateTeam :exec
 UPDATE teams SET name=$2, affiliation=$3, updated_at=now() WHERE id=$1;
 
--- name: UpdateTeamStatus :exec
-UPDATE teams SET status=$2, updated_at=now() WHERE id=$1;
+-- name: UpdatePendingTeamStatus :execrows
+UPDATE teams SET status=$2, updated_at=now() WHERE id=$1 AND status='pending';
 
 -- name: DeleteTeam :exec
 DELETE FROM teams WHERE id=$1;

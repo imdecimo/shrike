@@ -376,6 +376,17 @@ func TestTeamRegistrationGuards(t *testing.T) {
 		t.Fatalf("closed create code = %q, want registration_closed", code)
 	}
 
+	// A closed event never accepts invite-code self-join, even for a team that
+	// was put on the roster (approved) by the organizer.
+	insertTestTeam(t, pool, closed.ID, "Roster Team", "aaaabbbbccccdddd", "approved")
+	rec = postJSONCSRF(t, h, "/api/teams/join", bobToken, bobCSRF, map[string]string{"invite_code": "aaaabbbbccccdddd"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("closed join status = %d, want 403", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "registration_closed" {
+		t.Fatalf("closed join code = %q, want registration_closed", code)
+	}
+
 	// Draft events are not open for registration yet.
 	draft := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{
 		"name": "Draft Cup", "registration_mode": "invite",
@@ -585,5 +596,79 @@ func TestTeamConcurrentJoinOnlyOneTeamPerEvent(t *testing.T) {
 	}
 	if memberships != 1 {
 		t.Fatalf("carol memberships = %d, want 1", memberships)
+	}
+}
+
+func TestTeamConcurrentApprovalSingleWinner(t *testing.T) {
+	pool, q, h := newEventTestServer(t)
+	ctx := context.Background()
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	aliceToken, aliceCSRF, _ := newTestUserSession(t, pool, q, "alice", "user")
+
+	ev := createRegistrationEvent(t, h, rootToken, rootCSRF, map[string]any{
+		"name": "Race Approval", "registration_mode": "open_approval",
+	})
+	pending := createTeamJSON(t, h, aliceToken, aliceCSRF, ev.ID, "Pending Team")
+	patchPath := eventTeamPath(ev.ID, pending.ID)
+
+	// Approve and reject race for the same pending team: the WHERE status='pending'
+	// guard in UpdatePendingTeamStatus must let exactly one of them win.
+	statuses := []string{"approved", "rejected"}
+	results := make([]*httptest.ResponseRecorder, len(statuses))
+	var wg sync.WaitGroup
+	for i, status := range statuses {
+		wg.Add(1)
+		go func(i int, status string) {
+			defer wg.Done()
+			results[i] = doSessionRequest(t, h, http.MethodPatch, patchPath,
+				map[string]string{"status": status}, rootToken, rootCSRF)
+		}(i, status)
+	}
+	wg.Wait()
+
+	winners := 0
+	losers := 0
+	var winningStatus string
+	for _, rec := range results {
+		switch rec.Code {
+		case http.StatusOK:
+			winners++
+			winningStatus = decodeTeam(t, rec).Status
+		case http.StatusConflict:
+			losers++
+			if code := errorCode(t, rec); code != "team_not_pending" {
+				t.Fatalf("concurrent loser code = %q, want team_not_pending", code)
+			}
+		default:
+			t.Fatalf("concurrent approval status = %d body = %s", rec.Code, rec.Body.String())
+		}
+	}
+	if winners != 1 || losers != 1 {
+		t.Fatalf("concurrent approval = %d winners, %d losers, want 1/1", winners, losers)
+	}
+	stored, err := q.GetTeam(ctx, pending.ID)
+	if err != nil {
+		t.Fatalf("GetTeam after race: %v", err)
+	}
+	if stored.Status != winningStatus {
+		t.Fatalf("stored status = %q, winner reported %q", stored.Status, winningStatus)
+	}
+
+	// Once settled, any further status change is a 409.
+	rec := doSessionRequest(t, h, http.MethodPatch, patchPath, map[string]string{"status": "rejected"}, rootToken, rootCSRF)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("post-race patch status = %d, want 409", rec.Code)
+	}
+	if code := errorCode(t, rec); code != "team_not_pending" {
+		t.Fatalf("post-race patch code = %q, want team_not_pending", code)
+	}
+
+	var audits int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM audit_logs WHERE event_id=$1 AND action='event.team_status_changed'`, ev.ID).Scan(&audits); err != nil {
+		t.Fatalf("query status audits: %v", err)
+	}
+	if audits != 1 {
+		t.Fatalf("event.team_status_changed audits = %d, want 1", audits)
 	}
 }

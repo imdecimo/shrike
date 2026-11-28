@@ -355,6 +355,12 @@ func (h *Handlers) joinTeam(w http.ResponseWriter, r *http.Request) {
 	if !requireRegistrationStatus(w, ev) {
 		return
 	}
+	// Matches createTeam: closed events are roster-managed (CSV import), so
+	// invite-code self-join is refused even for an already-approved team.
+	if ev.RegistrationMode == "closed" {
+		writeError(w, http.StatusForbidden, "registration_closed", "赛事未开放报名")
+		return
+	}
 	rules, err := event.ParseRules(ev.Rules)
 	if err != nil {
 		h.log.Error("stored event rules are invalid", "event_id", ev.ID, "error", err)
@@ -669,9 +675,16 @@ func (h *Handlers) updateTeamStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "team_not_pending", "仅待审核队伍可变更状态")
 		return
 	}
-	if err := h.q.UpdateTeamStatus(r.Context(), db.UpdateTeamStatusParams{ID: tm.ID, Status: req.Status}); err != nil {
+	rows, err := h.q.UpdatePendingTeamStatus(r.Context(), db.UpdatePendingTeamStatusParams{ID: tm.ID, Status: req.Status})
+	if err != nil {
 		h.log.Error("update team status failed", "team_id", tm.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	// The WHERE status='pending' guard makes the transition atomic: a concurrent
+	// approve/reject that got here first leaves 0 rows for this request.
+	if rows == 0 {
+		writeError(w, http.StatusConflict, "team_not_pending", "仅待审核队伍可变更状态")
 		return
 	}
 	su, _ := sessionFrom(r.Context())
