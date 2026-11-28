@@ -52,6 +52,8 @@ func New(deps Deps) http.Handler {
 		})
 
 		r.Get("/auth/me", h.requireSession(h.me))
+		r.Post("/auth/register", h.register)
+		r.Post("/auth/password", h.requireSession(h.changePassword))
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/logout", h.requireSession(h.logout))
 	})
