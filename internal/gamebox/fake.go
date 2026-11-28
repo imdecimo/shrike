@@ -147,7 +147,7 @@ func (f *Fake) ListEventContainers(_ context.Context, eventID int64) ([]Containe
 	var out []ContainerRef
 	for id, st := range f.boxes {
 		spec, ok := f.specs[id]
-		if !ok || spec.EventID != eventID {
+		if !ok || spec.EventID != eventID || spec.Preflight {
 			continue
 		}
 		out = append(out, ContainerRef{ID: id, Name: spec.ContainerName(), State: st.Status})

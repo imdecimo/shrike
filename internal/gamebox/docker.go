@@ -245,6 +245,11 @@ func (d *DockerRuntime) ListEventContainers(ctx context.Context, eventID int64) 
 	}
 	out := make([]ContainerRef, 0, len(list))
 	for _, c := range list {
+		// Preflight probes carry the event label but are not gameboxes; they
+		// must never surface as reconcile orphans.
+		if c.Labels[labelPreflight] == "true" {
+			continue
+		}
 		name := ""
 		if len(c.Names) > 0 {
 			name = strings.TrimPrefix(c.Names[0], "/")

@@ -8,6 +8,8 @@ import (
 
 var ErrNotFound = errors.New("gamebox: 容器不存在")
 
+const labelPreflight = "awd.preflight"
+
 type Spec struct {
 	GameboxID    int64
 	EventID      int64
@@ -43,7 +45,7 @@ func (s Spec) Labels() map[string]string {
 		labels["awd.gamebox"] = fmt.Sprintf("%d", s.GameboxID)
 	}
 	if s.Preflight {
-		labels["awd.preflight"] = "true"
+		labels[labelPreflight] = "true"
 	}
 	return labels
 }

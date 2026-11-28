@@ -107,3 +107,25 @@ func TestFakeWriteFileAndList(t *testing.T) {
 		t.Fatalf("ListEventContainers = %+v, %v", list, err)
 	}
 }
+
+func TestFakeListEventContainersExcludesPreflight(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	game, err := f.Create(ctx, testSpec())
+	if err != nil {
+		t.Fatalf("Create game: %v", err)
+	}
+	preflight := testSpec()
+	preflight.Preflight = true
+	preflight.Name = "awd-evt-10-preflight"
+	if _, err := f.Create(ctx, preflight); err != nil {
+		t.Fatalf("Create preflight: %v", err)
+	}
+	list, err := f.ListEventContainers(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListEventContainers: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != game.ContainerID {
+		t.Fatalf("ListEventContainers = %+v, want only %q", list, game.ContainerID)
+	}
+}
