@@ -1,0 +1,67 @@
+services:
+  platform:
+    build: ..
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: :8080
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      DATABASE_URL: postgres://shrike:${POSTGRES_PASSWORD}@postgres:5432/shrike?sslmode=disable
+      SECRET_KEY: ${SECRET_KEY}
+      ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN}
+      CHECKER_DIR: /checkers
+      UPLOAD_DIR: /data/uploads
+      PORT_RANGE_START: ${PORT_RANGE_START:-20000}
+      PORT_RANGE_END: ${PORT_RANGE_END:-30000}
+      TRUST_PROXY: "true"
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../checkers:/checkers:ro
+      - shrike-uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/platform", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shrike
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: shrike
+    volumes:
+      - shrike-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shrike -d shrike"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      platform:
+        condition: service_healthy
+
+volumes:
+  shrike-pg:
+  shrike-uploads:
+  caddy-data:
+  caddy-config:

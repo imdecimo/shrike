@@ -1,0 +1,9 @@
+{$PUBLIC_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy platform:8080 {
+		# 客户端自带这两个头时一律剥掉：平台只采信 Caddy 追加的
+		# X-Forwarded-For 最右侧一跳，其它“真实 IP”头没有可信来源。
+		header_up -X-Real-IP
+		header_up -True-Client-IP
+	}
+}
