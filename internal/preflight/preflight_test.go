@@ -100,6 +100,46 @@ func TestRunPassesWithTargetAndApprovedTeam(t *testing.T) {
 	}
 }
 
+func TestRunWarnsWhenTargetDeliversNoFlag(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	eventID := newPreflightEvent(t, pool, "M1 Event")
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO targets (event_id, name, image, internal_port, enabled, flag_delivery)
+		 VALUES ($1, 'quiet', 'nginx:latest', 8080, true, 'none')`, eventID); err != nil {
+		t.Fatalf("insert target: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO targets (event_id, name, image, internal_port, enabled, flag_delivery)
+		 VALUES ($1, 'off', 'nginx:latest', 8080, false, 'none')`, eventID); err != nil {
+		t.Fatalf("insert disabled target: %v", err)
+	}
+	insertPreflightTeam(t, pool, eventID, "team1", "invite-1", "approved")
+
+	runner := Runner{Queries: q, PublicHost: "ctf.example.com"}
+	checks, err := runner.Run(context.Background(), eventID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// A missing flag is only a warning: the report still passes.
+	if !AllOK(checks) {
+		t.Fatalf("flag_delivery=none must not fail preflight, got %+v", checks)
+	}
+	got := findCheck(t, checks, "target:quiet:flag_delivery")
+	if !got.OK || !got.Warning {
+		t.Fatalf("target:quiet:flag_delivery check = %+v, want ok warning", got)
+	}
+	if !strings.Contains(got.Message, "未交付") {
+		t.Fatalf("warning message = %q, want it to mention undelivered flags", got.Message)
+	}
+	// Disabled targets are skipped entirely, warning included.
+	for _, c := range checks {
+		if strings.HasPrefix(c.Name, "target:off") {
+			t.Fatalf("disabled target must not be checked, got %+v", checks)
+		}
+	}
+}
+
 func TestRunReportsTargetValidationErrors(t *testing.T) {
 	pool := storetest.NewDB(t)
 	q := db.New(pool)

@@ -14,8 +14,10 @@ type FieldError struct {
 }
 
 type Check struct {
-	Name    string `json:"name"`
-	OK      bool   `json:"ok"`
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
+	// Warning marks a check that passes but deserves attention; AllOK ignores it.
+	Warning bool   `json:"warning,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -78,6 +80,16 @@ func (r Runner) Run(ctx context.Context, eventID int64) ([]Check, error) {
 			})
 		} else {
 			checks = append(checks, Check{Name: "target:" + t.Name, OK: true, Message: "ok"})
+		}
+		// A target that delivers no flag cannot earn attack points; it is legal
+		// configuration, so this only warns and never fails the report.
+		if t.FlagDelivery == "none" {
+			checks = append(checks, Check{
+				Name:    "target:" + t.Name + ":flag_delivery",
+				OK:      true,
+				Warning: true,
+				Message: "未交付 Flag（不推荐）",
+			})
 		}
 	}
 
