@@ -3933,32 +3933,33 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	if claimed.ContainerID.Valid {
 		handle := Handle{ContainerID: claimed.ContainerID.String, InternalPort: tg.InternalPort, HostPort: oldPort}
 		if err := s.rt.Stop(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
-			s.failGamebox(ctx, gameboxID, err)
+			s.failGamebox(gameboxID, err)
 			return ResetResult{}, err
 		}
 		if err := s.rt.Remove(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
-			s.failGamebox(ctx, gameboxID, err)
+			s.failGamebox(gameboxID, err)
 			return ResetResult{}, err
 		}
 	}
 
 	network, err := s.rt.EnsureNetwork(ctx, claimed.EventID)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	if _, err := s.rt.EnsureImage(ctx, tg.Image); err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
-	port, portChanged, err := s.ensurePort(ctx, claimed)
+	port, reused, err := s.ensurePort(ctx, claimed)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
+	portChanged := oldPort > 0 && port != oldPort
 	spec, err := buildSpec(claimed, tg, network, port)
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	handle, err := s.rt.Create(ctx, spec)
@@ -3972,13 +3973,15 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 		}
 	}
 	if err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
-	if err := s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
+	fctx, cancelFinalize := finalizeContext()
+	defer cancelFinalize()
+	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
 	}); err != nil {
-		s.failGamebox(ctx, gameboxID, err)
+		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	result := ResetResult{
@@ -3988,7 +3991,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	if oldPort > 0 {
 		result.OldPort = &oldPort
 	}
-	s.audit(ctx, claimed.EventID, claimed.ID, "gamebox.reset", map[string]any{
+	s.audit(claimed.EventID, claimed.ID, "gamebox.reset", map[string]any{
 		"old_container_id": textFrom(claimed.ContainerID),
 		"new_container_id": handle.ContainerID,
 		"old_port":         oldPort,
