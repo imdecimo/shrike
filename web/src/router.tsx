@@ -59,8 +59,46 @@ const adminRoute = createRoute({
   component: AdminPage,
 })
 
+function AdminEventsShell() {
+  return (
+    <section className="space-y-2">
+      <h1 className="text-2xl font-semibold">赛事</h1>
+      <p className="text-sm text-slate-400">赛事列表即将上线。</p>
+    </section>
+  )
+}
+
+function AdminEventDetailShell() {
+  const { eventId } = adminEventDetailRoute.useParams()
+  return (
+    <section className="space-y-2">
+      <h1 className="text-2xl font-semibold">赛事详情</h1>
+      <p className="text-sm text-slate-400">赛事 #{eventId} 的详情页即将上线。</p>
+    </section>
+  )
+}
+
+const adminEventsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events',
+  component: AdminEventsShell,
+})
+
+const adminEventDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events/$eventId',
+  component: AdminEventDetailShell,
+})
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([indexRoute, loginRoute, setupRoute, adminRoute]),
+  routeTree: rootRoute.addChildren([
+    indexRoute,
+    loginRoute,
+    setupRoute,
+    adminRoute,
+    adminEventsRoute,
+    adminEventDetailRoute,
+  ]),
 })
 
 declare module '@tanstack/react-router' {
