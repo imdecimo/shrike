@@ -45,7 +45,7 @@ function toDatetimeLocal(iso: string | null | undefined): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
   const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 function toRFC3339(value: string): string {
@@ -70,20 +70,24 @@ const schema = z
     end_at: z.string(),
     round_duration_seconds: z
       .number({ message: '请输入数字' })
+      .int('请输入整数')
       .min(60, '回合时长需在 60–1800 秒之间')
       .max(1800, '回合时长需在 60–1800 秒之间'),
     flag_format: z.string().trim().min(1, 'Flag 格式不能为空').max(32, 'Flag 格式不能超过 32 个字符'),
     public_scoreboard: z.boolean(),
     attack_points: z
       .number({ message: '请输入数字' })
+      .int('请输入整数')
       .min(0, '攻击分值需在 0–1000 之间')
       .max(1000, '攻击分值需在 0–1000 之间'),
     defense_points: z
       .number({ message: '请输入数字' })
+      .int('请输入整数')
       .min(0, '防守分值需在 0–1000 之间')
       .max(1000, '防守分值需在 0–1000 之间'),
     max_team_size: z
       .number({ message: '请输入数字' })
+      .int('请输入整数')
       .min(1, '队伍人数上限需在 1–10 之间')
       .max(10, '队伍人数上限需在 1–10 之间'),
   })
@@ -209,6 +213,7 @@ export function EventForm({
           <Input
             id="event-start-at"
             type="datetime-local"
+            step="1"
             aria-invalid={Boolean(errors.start_at)}
             {...register('start_at')}
           />
@@ -220,6 +225,7 @@ export function EventForm({
           <Input
             id="event-end-at"
             type="datetime-local"
+            step="1"
             aria-invalid={Boolean(errors.end_at)}
             {...register('end_at')}
           />

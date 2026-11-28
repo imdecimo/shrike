@@ -12,7 +12,7 @@ function isoLocal(value: string) {
 function localInput(iso: string) {
   const date = new Date(iso)
   const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 function completeEvent(overrides: Partial<Event> = {}): Event {
@@ -76,6 +76,23 @@ describe('EventForm', () => {
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 
     expect(await screen.findByText('结束时间必须晚于开始时间')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['回合时长（秒）', '300.5'],
+    ['攻击分值', '10.5'],
+    ['防守分值', '10.5'],
+    ['队伍人数上限', '2.5'],
+  ])('rejects a decimal %s', async (label, value) => {
+    const onSubmit = vi.fn()
+    render(<EventForm onSubmit={onSubmit} />)
+
+    fillNameInput('小数赛')
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
+
+    expect(await screen.findByText('请输入整数')).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -146,7 +163,8 @@ describe('EventForm', () => {
     expect(screen.getByLabelText('防守分值')).toHaveValue(30)
     expect(screen.getByLabelText('队伍人数上限')).toHaveValue(6)
     expect(screen.getByLabelText('公开排行榜')).not.toBeChecked()
-    expect(screen.getByLabelText('开始时间')).toHaveValue(localInput(initial.start_at as string))
+    const startInput = screen.getByLabelText('开始时间') as HTMLInputElement
+    expect(new Date(startInput.value).toISOString()).toBe(isoLocal(initial.start_at as string))
 
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
 
@@ -172,6 +190,27 @@ describe('EventForm', () => {
         max_team_size: 6,
         teardown_delay_seconds: 600,
       },
+    })
+  })
+
+  it('round-trips stored times with seconds in edit mode', async () => {
+    const onSubmit = vi.fn()
+    const initial = completeEvent({
+      start_at: '2026-12-01T09:59:59Z',
+      end_at: '2026-12-01T18:30:45Z',
+    })
+
+    render(<EventForm initial={initial} onSubmit={onSubmit} />)
+
+    expect(screen.getByLabelText('开始时间')).toHaveValue(localInput(initial.start_at as string))
+    expect(screen.getByLabelText('结束时间')).toHaveValue(localInput(initial.end_at as string))
+
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      start_at: isoLocal(initial.start_at as string),
+      end_at: isoLocal(initial.end_at as string),
     })
   })
 })
