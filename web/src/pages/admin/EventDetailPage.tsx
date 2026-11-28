@@ -14,6 +14,7 @@ import type {
 import { EventSettings } from './EventSettings'
 import { EventTabs } from './EventTabs'
 import { PreflightReport } from './PreflightReport'
+import { StaffPanel } from './StaffPanel'
 import { TargetsPanel } from './TargetsPanel'
 import { TeamsPanel } from './TeamsPanel'
 
@@ -301,6 +302,7 @@ export function EventDetailPage() {
           <TargetsPanel eventId={event.id} editable={event.status === 'draft'} />
         }
         teamsPanel={<TeamsPanel eventId={event.id} status={event.status} />}
+        staffPanel={<StaffPanel eventId={event.id} />}
       />
     </section>
   )

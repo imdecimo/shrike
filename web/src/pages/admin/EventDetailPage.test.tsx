@@ -381,6 +381,34 @@ describe('EventDetailPage', () => {
     expect(screen.getByLabelText('导入队伍 CSV')).toBeInTheDocument()
   })
 
+  it('mounts the staff panel on the staff tab', async () => {
+    stubFetch((url, init) => {
+      if (url === '/api/auth/me') {
+        return jsonResponse({
+          user: { id: 1, username: 'root', role: 'platform_admin' },
+          csrf_token: 'csrf-token',
+        })
+      }
+      if (url === '/api/admin/events/1' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(sampleEvent())
+      }
+      if (url === '/api/admin/events/1/staff' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({
+          staff: [{ user_id: 9, username: 'judge', role: 'referee' }],
+        })
+      }
+      return undefined
+    })
+
+    renderDetailPage()
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Staff' }))
+
+    expect(await screen.findByText('judge')).toBeInTheDocument()
+    expect(screen.getByLabelText('用户名')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '添加 Staff' })).toBeInTheDocument()
+  })
+
   it('explains a missing event', async () => {
     stubFetch((url) =>
       url === '/api/admin/events/1'
