@@ -1,6 +1,6 @@
 TEST_DATABASE_URL ?= postgres://arena:arena@localhost:5432/arena?sslmode=disable
 
-.PHONY: dev api web db-up db-down test test-db test-fast build lint
+.PHONY: dev api web db-up db-down generate test test-db test-fast build lint
 
 dev: api
 
@@ -15,6 +15,9 @@ db-up:
 
 db-down:
 	docker compose -f deploy/docker-compose.dev.yml down
+
+generate:
+	$(shell go env GOPATH)/bin/sqlc generate
 
 test:
 	go test -p 1 ./...
