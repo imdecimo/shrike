@@ -213,7 +213,7 @@ TEST_DOCKER=1 TEST_DOCKER_IMAGE=busybox:1.36 \
 
 - **平台管理员**：创建/删除赛事、管理 Staff，并拥有全部赛事的管理权限。
 - **赛事 admin**（Staff 角色 `admin`）：管理该赛事的设置、靶机、队伍、CSV 导入、预检与生命周期；不能创建或删除赛事，也不能增删 Staff。
-- **赛事 referee**（Staff 角色 `referee`）：可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页显示只读提示并隐藏所有写操作（包括 `运行预检`），直接用 API 写会返回 403。
+- **赛事 referee**（Staff 角色 `referee`）：可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页显示只读提示并隐藏写操作（包括运行预检）。按规范允许 referee 重置实例（POST /api/admin/gameboxes/{id}/reset）；其他写操作直接调用 API 返回 403。
 - 非 Staff 访问详情显示“无权访问”；赛事不存在时显示“赛事不存在”。赛事列表按后端返回，非平台管理员只看到自己作为 Staff 参与的赛事。
 
 ### CSV 导入与凭据

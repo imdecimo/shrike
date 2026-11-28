@@ -119,8 +119,8 @@ func New(deps Deps) http.Handler {
 }
 
 // withRequestTimeouts keeps the short default for ordinary APIs while giving
-// preflight and lifecycle transitions (Docker smoke checks, teardown queues)
-// the longer budget they need.
+// Docker-heavy work (preflight smoke checks, lifecycle transitions, gamebox
+// reconcile and reset) the longer budget it needs.
 func withRequestTimeouts(next http.Handler) http.Handler {
 	fast := middleware.Timeout(30 * time.Second)(next)
 	long := middleware.Timeout(10 * time.Minute)(next)
