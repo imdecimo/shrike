@@ -22,6 +22,7 @@ type Config struct {
 	AppEnv              string
 	HTTPAddr            string
 	PublicBaseURL       string
+	PublicHost          string
 	DatabaseURL         string
 	SecretKey           []byte
 	AdminBootstrapToken string
@@ -40,6 +41,7 @@ func Load() (Config, error) {
 		AppEnv:              env("APP_ENV", "development"),
 		HTTPAddr:            env("HTTP_ADDR", ":8080"),
 		PublicBaseURL:       strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		PublicHost:          env("PUBLIC_HOST", ""),
 		DatabaseURL:         env("DATABASE_URL", ""),
 		SecretKey:           []byte(env("SECRET_KEY", "")),
 		AdminBootstrapToken: env("ADMIN_BOOTSTRAP_TOKEN", ""),

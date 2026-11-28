@@ -16,6 +16,7 @@ import (
 	"github.com/decimo/shrike/internal/doctor"
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
 )
@@ -70,7 +71,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := httpapi.New(httpapi.Deps{Cfg: cfg, Logger: logger, Pool: pool, Queries: queries})
+	handler := httpapi.New(httpapi.Deps{
+		Cfg:     cfg,
+		Logger:  logger,
+		Pool:    pool,
+		Queries: queries,
+		Preflight: preflight.Runner{
+			Queries:    queries,
+			CheckerDir: cfg.CheckerDir,
+			PublicHost: cfg.PublicHost,
+			// Task 7 replaces this nil with target.ValidateDB.
+			ValidateTarget: nil,
+		},
+	})
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,

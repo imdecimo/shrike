@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/decimo/shrike/internal/auth"
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 )
 
@@ -24,6 +26,8 @@ type Handlers struct {
 	log  *slog.Logger
 	pool *pgxpool.Pool
 	q    *db.Queries
+
+	preflight preflight.Runner
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
@@ -46,8 +50,21 @@ func newHandlers(deps Deps) *Handlers {
 	if err != nil {
 		logger.Error("dummy password hash for login timing equalization failed", "error", err)
 	}
+	// Deps.Preflight is authoritative when set; otherwise fill in from the
+	// common deps so handlers built in tests still resolve configuration.
+	pf := deps.Preflight
+	if pf.Queries == nil {
+		pf.Queries = deps.Queries
+	}
+	if pf.PublicHost == "" {
+		pf.PublicHost = deps.Cfg.PublicHost
+	}
+	if pf.CheckerDir == "" {
+		pf.CheckerDir = deps.Cfg.CheckerDir
+	}
 	return &Handlers{
 		cfg: deps.Cfg, log: logger, pool: deps.Pool, q: deps.Queries,
+		preflight:    pf,
 		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,
@@ -130,5 +147,30 @@ func (h *Handlers) audit(r *http.Request, actor *int64, action, targetType, targ
 		Ip:          h.clientIP(r),
 	}); err != nil {
 		h.log.Error("audit log insert failed", "action", action, "error", err)
+	}
+}
+
+// auditEvent records a write against one event. Audit failures are logged but
+// never fail the request: the user's change already happened at that point.
+func (h *Handlers) auditEvent(r *http.Request, actor *int64, eventID int64, action string, detail any) {
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		h.log.Warn("event audit detail marshal failed", "action", action, "error", err)
+		raw = []byte(`{"error":"detail_marshal_failed"}`)
+	}
+	var actorID pgtype.Int8
+	if actor != nil {
+		actorID = pgtype.Int8{Int64: *actor, Valid: true}
+	}
+	if err := h.q.InsertEventAuditLog(r.Context(), db.InsertEventAuditLogParams{
+		ActorUserID: actorID,
+		EventID:     pgtype.Int8{Int64: eventID, Valid: eventID > 0},
+		Action:      action,
+		TargetType:  pgtype.Text{String: "event", Valid: true},
+		TargetID:    pgtype.Text{String: strconv.FormatInt(eventID, 10), Valid: eventID > 0},
+		Detail:      raw,
+		Ip:          h.clientIP(r),
+	}); err != nil {
+		h.log.Error("event audit insert failed", "action", action, "event_id", eventID, "error", err)
 	}
 }

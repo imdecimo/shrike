@@ -12,16 +12,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/webui"
 )
 
 type Deps struct {
-	Cfg     config.Config
-	Logger  *slog.Logger
-	Pool    *pgxpool.Pool
-	Queries *db.Queries
-	WebFS   fs.FS
+	Cfg       config.Config
+	Logger    *slog.Logger
+	Pool      *pgxpool.Pool
+	Queries   *db.Queries
+	WebFS     fs.FS
+	Preflight preflight.Runner
 }
 
 func New(deps Deps) http.Handler {
@@ -65,6 +67,16 @@ func New(deps Deps) http.Handler {
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
 			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
+
+			// Flat paths avoid chi's trailing-slash mismatch. Event-scoped role
+			// checks live in the handlers; only creation/deletion are platform-only.
+			r.Get("/events", h.requireSession(h.listEvents))
+			r.Post("/events", h.requireAdmin(h.createEvent))
+			r.Get("/events/{id}", h.requireSession(h.getEvent))
+			r.Patch("/events/{id}", h.requireSession(h.updateEvent))
+			r.Delete("/events/{id}", h.requireAdmin(h.deleteEvent))
+			r.Post("/events/{id}/preflight", h.requireSession(h.runPreflight))
+			r.Post("/events/{id}/transition", h.requireSession(h.transitionEvent))
 		})
 	})
 
