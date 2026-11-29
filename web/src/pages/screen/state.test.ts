@@ -204,6 +204,97 @@ describe('applyMessage scoreboard events', () => {
     expect(next.scoreboard.round_seq).toBe(2)
     expect(next.history.map((point) => point.round_seq)).toEqual([1, 2])
   })
+
+  it('keeps one history point per team when several events share a round', () => {
+    const seeded = applyMessage(
+      initialScreenState,
+      snapshot('scoreboard', {
+        round_seq: 1,
+        mode: 'fixed',
+        scores: [scoreRed, scoreBlue],
+        history: [pointRed, pointBlue],
+      }),
+    )
+    const firstEvent = applyMessage(
+      seeded,
+      event('scoreboard', { round_seq: 2, mode: 'fixed', scores: [scoreRed, scoreBlue] }, 3),
+    )
+    const secondEvent = applyMessage(
+      firstEvent,
+      event(
+        'scoreboard',
+        {
+          round_seq: 2,
+          mode: 'fixed',
+          scores: [
+            { ...scoreRed, live_total: 1250 },
+            { ...scoreBlue, live_total: 950 },
+          ],
+        },
+        4,
+      ),
+    )
+
+    const roundTwo = secondEvent.history.filter((point) => point.round_seq === 2)
+    expect(roundTwo).toEqual([
+      { round_seq: 2, team_id: 10, cumulative_total: 1250 },
+      { round_seq: 2, team_id: 20, cumulative_total: 950 },
+    ])
+    expect(secondEvent.history.filter((point) => point.round_seq === 1)).toEqual([
+      pointRed,
+      pointBlue,
+    ])
+  })
+
+  it('keeps only the last 30 rounds of history on snapshot', () => {
+    const longHistory: ScorePoint[] = []
+    for (let round = 1; round <= 40; round += 1) {
+      longHistory.push({ round_seq: round, team_id: 10, cumulative_total: round * 100 })
+      longHistory.push({ round_seq: round, team_id: 20, cumulative_total: round * 90 })
+    }
+    const state = applyMessage(
+      initialScreenState,
+      snapshot('scoreboard', {
+        round_seq: 40,
+        mode: 'fixed',
+        scores: [scoreRed, scoreBlue],
+        history: longHistory,
+      }),
+    )
+
+    expect(state.history).toHaveLength(60)
+    expect(state.history[0]!.round_seq).toBe(11)
+    expect(state.history[state.history.length - 1]!.round_seq).toBe(40)
+  })
+
+  it('normalizes a snapshot without scores to an empty array', () => {
+    const state = applyMessage(
+      initialScreenState,
+      snapshot('scoreboard', { round_seq: 3, mode: 'fixed' }),
+    )
+    expect(state.scoreboard.scores).toEqual([])
+    expect(state.scoreboard.round_seq).toBe(3)
+  })
+
+  it('leaves state untouched for error frames', () => {
+    const seeded = applyMessage(
+      initialScreenState,
+      snapshot('scoreboard', {
+        round_seq: 1,
+        mode: 'fixed',
+        scores: [scoreRed],
+        history: [pointRed],
+      }),
+    )
+    const errored = applyMessage(seeded, {
+      type: 'error',
+      topic: 'scoreboard',
+      seq: 9,
+      data: 'snapshot failed',
+      at: '',
+    })
+    expect(errored).toBe(seeded)
+  })
 })
 
 describe('applyMessage bulletin events', () => {

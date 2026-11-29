@@ -36,30 +36,49 @@ function mapByID<T extends { id: number }>(rows: T[]): Record<number, T> {
   return Object.fromEntries(rows.map((row) => [row.id, row]))
 }
 
+const HISTORY_ROUND_LIMIT = 30
+
 function capHistory(points: ScorePoint[]): ScorePoint[] {
-  return points.length > 240 ? points.slice(points.length - 240) : points
+  const rounds = new Set<number>()
+  let start = points.length
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    rounds.add(points[i]!.round_seq)
+    if (rounds.size > HISTORY_ROUND_LIMIT) {
+      start = i + 1
+      break
+    }
+    start = i
+  }
+  return start === 0 ? points : points.slice(start)
 }
 
 export function applyMessage(state: ScreenState, msg: RealtimeMessage): ScreenState {
+  if (msg.type === 'error') {
+    return state
+  }
   switch (msg.topic) {
     case 'scoreboard': {
       const data = msg.data as ScoreboardPayload
       if (msg.type === 'snapshot') {
         return {
           ...state,
-          scoreboard: data,
+          scoreboard: { ...data, scores: data.scores ?? [] },
           history: capHistory(data.history ?? []),
         }
+      }
+      if (!data.scores) {
+        return state
       }
       const points = data.scores.map((row) => ({
         round_seq: data.round_seq,
         team_id: row.team_id,
         cumulative_total: row.live_total,
       }))
+      const kept = state.history.filter((point) => point.round_seq !== data.round_seq)
       return {
         ...state,
         scoreboard: { ...data, history: undefined },
-        history: capHistory([...state.history, ...points]),
+        history: capHistory([...kept, ...points]),
       }
     }
     case 'gameboxes': {

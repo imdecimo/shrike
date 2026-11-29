@@ -42,12 +42,13 @@ export function connectRealtime(options: RealtimeOptions) {
     if (url.protocol === 'http:') url.protocol = 'ws:'
     if (url.protocol === 'https:') url.protocol = 'wss:'
     if (seq > 0) url.searchParams.set('since', String(seq))
-    socket = factory(url.toString())
-    socket.onopen = () => {
+    const ws = factory(url.toString())
+    socket = ws
+    ws.onopen = () => {
       attempt = 0
       options.onStatus?.('open')
     }
-    socket.onmessage = (event) => {
+    ws.onmessage = (event) => {
       let msg: RealtimeMessage
       try {
         msg = JSON.parse(String(event.data)) as RealtimeMessage
@@ -62,8 +63,8 @@ export function connectRealtime(options: RealtimeOptions) {
       }
       options.onMessage(msg)
     }
-    socket.onerror = () => socket?.close()
-    socket.onclose = () => {
+    ws.onerror = () => ws.close()
+    ws.onclose = () => {
       if (closed) {
         options.onStatus?.('closed')
         return

@@ -68,6 +68,26 @@ describe('connectRealtime', () => {
     vi.advanceTimersByTime(5000)
     expect(FakeSocket.instances).toHaveLength(1)
   })
+
+  it('closes only the socket that errored', () => {
+    vi.useFakeTimers()
+    const client = connectRealtime({
+      url: '/api/ws?event_id=1&topics=round',
+      onMessage: () => {},
+      wsFactory: factory,
+    })
+    const first = FakeSocket.instances[0]!
+    first.onerror?.()
+    expect(first.closed).toBe(true)
+
+    first.drop()
+    vi.advanceTimersByTime(900)
+    const second = FakeSocket.instances[1]!
+
+    first.onerror?.()
+    expect(second.closed).toBe(false)
+    client.close()
+  })
 })
 
 describe('wsURL', () => {
