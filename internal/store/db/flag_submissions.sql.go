@@ -28,6 +28,17 @@ func (q *Queries) CountSubmissionsSince(ctx context.Context, arg CountSubmission
 	return count, err
 }
 
+const countValidSubmissionsByEvent = `-- name: CountValidSubmissionsByEvent :one
+SELECT count(*) FROM flag_submissions WHERE event_id=$1 AND is_valid
+`
+
+func (q *Queries) CountValidSubmissionsByEvent(ctx context.Context, eventID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countValidSubmissionsByEvent, eventID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getGameboxByFlagHash = `-- name: GetGameboxByFlagHash :one
 SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes
 WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3

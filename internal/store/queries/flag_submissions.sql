@@ -66,3 +66,6 @@ JOIN gameboxes g ON g.id=s.victim_gamebox_id
 JOIN teams vt ON vt.id=g.team_id
 JOIN targets tg ON tg.id=g.target_id
 WHERE s.id=$1;
+
+-- name: CountValidSubmissionsByEvent :one
+SELECT count(*) FROM flag_submissions WHERE event_id=$1 AND is_valid;

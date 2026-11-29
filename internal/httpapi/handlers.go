@@ -18,6 +18,7 @@ import (
 
 	"github.com/decimo/shrike/internal/auth"
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
@@ -244,27 +245,144 @@ func roundInfoFromRow(row db.Round) *realtime.RoundInfo {
 }
 
 func (h *Handlers) scoreboardSnapshot(ctx context.Context, eventID int64) (realtime.Scoreboard, error) {
-	rows, err := h.q.ListLatestSnapshots(ctx, eventID)
+	ev, err := h.q.GetEvent(ctx, eventID)
 	if err != nil {
 		return realtime.Scoreboard{}, err
 	}
-	out := realtime.Scoreboard{Scores: []realtime.ScoreRow{}}
-	for _, row := range rows {
+	rules, err := event.ParseRules(ev.Rules)
+	if err != nil {
+		rules = event.DefaultRules()
+	}
+	out := realtime.Scoreboard{
+		Mode: rules.AttackMode, Scores: []realtime.ScoreRow{}, History: []realtime.ScorePoint{},
+	}
+
+	base := map[int64]int32{}
+	previous, err := h.q.ListLatestSnapshots(ctx, eventID)
+	if err != nil {
+		return realtime.Scoreboard{}, err
+	}
+	for _, row := range previous {
+		base[row.TeamID] = row.CumulativeTotal
+	}
+
+	teams, err := h.q.ListApprovedTeamsByEvent(ctx, eventID)
+	if err != nil {
+		return realtime.Scoreboard{}, err
+	}
+
+	attack := map[int64]int32{}
+	adjustments := map[int64]int32{}
+	roundRow, err := h.q.GetRunningRound(ctx, eventID)
+	if err == nil {
+		out.RoundSeq = roundRow.Seq
+		subs, err := h.q.ListValidSubmissionsWithTarget(ctx, roundRow.ID)
+		if err != nil {
+			return realtime.Scoreboard{}, err
+		}
+		if rules.AttackMode == "split" {
+			addSplitAttack(subs, attack)
+		} else {
+			for _, sub := range subs {
+				attack[sub.SubmitterTeamID] += sub.AttackPoints
+			}
+		}
+		adj, err := h.q.SumAdjustmentsByRound(ctx, roundRow.ID)
+		if err != nil {
+			return realtime.Scoreboard{}, err
+		}
+		for _, row := range adj {
+			adjustments[row.TeamID] = row.Points
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return realtime.Scoreboard{}, err
+	}
+
+	for _, team := range teams {
 		out.Scores = append(out.Scores, realtime.ScoreRow{
-			TeamID: row.TeamID, TeamName: row.TeamName,
-			Attack: row.AttackPoints, Total: row.CumulativeTotal, Rank: row.Rank,
+			TeamID: team.ID, TeamName: team.Name,
+			Attack: attack[team.ID],
+			Total:  base[team.ID] + attack[team.ID] + adjustments[team.ID],
 		})
 	}
 	sort.Slice(out.Scores, func(i, j int) bool {
 		if out.Scores[i].Total != out.Scores[j].Total {
 			return out.Scores[i].Total > out.Scores[j].Total
 		}
-		return out.Scores[i].TeamID < out.Scores[j].TeamID
+		return out.Scores[i].TeamName < out.Scores[j].TeamName
 	})
 	for i := range out.Scores {
 		out.Scores[i].Rank = int32(i + 1)
 	}
+
+	history, err := h.q.ListSnapshotsByEvent(ctx, eventID)
+	if err != nil {
+		return realtime.Scoreboard{}, err
+	}
+	cutoff := int32(0)
+	seenRounds := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		seq := history[i].RoundSeq
+		if i < len(history)-1 && seq == history[i+1].RoundSeq {
+			continue
+		}
+		seenRounds++
+		if seenRounds > maxHistoryRounds {
+			cutoff = seq + 1
+			break
+		}
+	}
+	for _, row := range history {
+		if row.RoundSeq >= cutoff {
+			out.History = append(out.History, realtime.ScorePoint{
+				RoundSeq: row.RoundSeq, TeamID: row.TeamID, Total: row.CumulativeTotal,
+			})
+		}
+	}
 	return out, nil
+}
+
+// maxHistoryRounds caps the scoreboard history sent to clients.
+const maxHistoryRounds = 30
+
+// addSplitAttack mirrors scoring.Settle: each victim gamebox's target points are
+// shared equally between distinct submitting teams; the remainder goes to the
+// earliest submission. A team's later submissions on the same box add nothing.
+func addSplitAttack(subs []db.ListValidSubmissionsWithTargetRow, out map[int64]int32) {
+	groups := map[int64][]db.ListValidSubmissionsWithTargetRow{}
+	for _, sub := range subs {
+		groups[sub.VictimGameboxID] = append(groups[sub.VictimGameboxID], sub)
+	}
+	for _, group := range groups {
+		sort.Slice(group, func(i, j int) bool {
+			if !group[i].CreatedAt.Time.Equal(group[j].CreatedAt.Time) {
+				return group[i].CreatedAt.Time.Before(group[j].CreatedAt.Time)
+			}
+			return group[i].ID < group[j].ID
+		})
+		unique := map[int64]bool{}
+		for _, sub := range group {
+			unique[sub.SubmitterTeamID] = true
+		}
+		n := int32(len(unique))
+		if n == 0 {
+			continue
+		}
+		share := group[0].AttackPoints / n
+		remainder := group[0].AttackPoints % n
+		seen := map[int64]bool{}
+		for i, sub := range group {
+			if seen[sub.SubmitterTeamID] {
+				continue
+			}
+			seen[sub.SubmitterTeamID] = true
+			points := share
+			if i == 0 {
+				points += remainder
+			}
+			out[sub.SubmitterTeamID] += points
+		}
+	}
 }
 
 func (h *Handlers) gameboxesSnapshot(ctx context.Context, eventID int64) (realtime.Gameboxes, error) {
@@ -281,6 +399,21 @@ func (h *Handlers) gameboxesSnapshot(ctx context.Context, eventID int64) (realti
 			ID: v.ID, TeamID: v.TeamID, TeamName: v.TeamName,
 			TargetID: v.TargetID, TargetName: v.TargetName, Status: v.Status,
 		})
+	}
+	row, err := h.q.GetLatestRound(ctx, eventID)
+	if err == nil {
+		checks, err := h.q.ListLatestCheckResults(ctx, row.ID)
+		if err != nil {
+			return out, err
+		}
+		out.Checks = make([]realtime.CheckState, 0, len(checks))
+		for _, check := range checks {
+			out.Checks = append(out.Checks, realtime.CheckState{
+				GameboxID: check.GameboxID, Status: check.Status, CheckedAt: check.CheckedAt.Time,
+			})
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return out, err
 	}
 	return out, nil
 }
