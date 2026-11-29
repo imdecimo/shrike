@@ -150,13 +150,23 @@ func TestCurrentEventHidesScreenToken(t *testing.T) {
 	}
 }
 
+// errorCode (login_test.go) decodes the {"error":{"code":...}} envelope so
+// these tests assert the business reason, not just the HTTP status (400 alone
+// covers three cases).
 func TestPlayerSubmissionMatrix(t *testing.T) {
 	e := newPlayerEnv(t)
+	assertSubmitError := func(rec *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		if rec.Code != status {
+			t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+		}
+		if got := errorCode(t, rec); got != code {
+			t.Fatalf("error code = %q, want %q; body = %s", got, code, rec.Body.String())
+		}
+	}
 	// Blue cannot submit its own flag.
 	rec := postJSONCSRF(t, e.h, "/api/submissions", e.blueTok, e.blueCSRF, map[string]any{"flag": e.blueFlag})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("self status = %d body = %s", rec.Code, rec.Body.String())
-	}
+	assertSubmitError(rec, http.StatusBadRequest, "self")
 	// Red submits Blue's flag.
 	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
 	if rec.Code != http.StatusCreated {
@@ -164,21 +174,75 @@ func TestPlayerSubmissionMatrix(t *testing.T) {
 	}
 	// Duplicate.
 	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("duplicate status = %d body = %s", rec.Code, rec.Body.String())
-	}
+	assertSubmitError(rec, http.StatusConflict, "duplicate")
 	// Invalid format.
 	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": "nope"})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid status = %d body = %s", rec.Code, rec.Body.String())
+	assertSubmitError(rec, http.StatusBadRequest, "invalid_format")
+	// Well-formed but unknown flag.
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF,
+		map[string]any{"flag": "flag{00112233445566778899aabbccddeeff}"})
+	assertSubmitError(rec, http.StatusBadRequest, "not_found")
+	// Only the valid red capture is stored.
+	var stored int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM flag_submissions WHERE event_id=$1`, e.eventID).Scan(&stored); err != nil {
+		t.Fatalf("count submissions: %v", err)
+	}
+	if stored != 1 {
+		t.Fatalf("stored submissions = %d, want 1", stored)
 	}
 	// Closed.
 	if _, err := e.pool.Exec(context.Background(), `UPDATE events SET status='paused' WHERE id=$1`, e.eventID); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("closed status = %d body = %s", rec.Code, rec.Body.String())
+	assertSubmitError(rec, http.StatusConflict, "closed")
+}
+
+func TestPlayerSubmissionsList(t *testing.T) {
+	e := newPlayerEnv(t)
+	rec := postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("valid status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	rec = e.get(t, "/api/me/submissions", e.redTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("red submissions status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Submissions []struct {
+			RoundSeq       int32  `json:"round_seq"`
+			TargetName     string `json:"target_name"`
+			VictimTeamName string `json:"victim_team_name"`
+			IsValid        bool   `json:"is_valid"`
+			Points         int32  `json:"points"`
+		} `json:"submissions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode red submissions %q: %v", rec.Body.String(), err)
+	}
+	if len(body.Submissions) != 1 {
+		t.Fatalf("red submissions = %d, want 1; body = %s", len(body.Submissions), rec.Body.String())
+	}
+	got := body.Submissions[0]
+	if got.RoundSeq != 1 || got.TargetName != "web" || got.VictimTeamName != "Blue" || !got.IsValid || got.Points != 50 {
+		t.Fatalf("red submission = %+v", got)
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte(e.blueFlag)) {
+		t.Fatalf("submissions response leaked flag plaintext")
+	}
+	rec = e.get(t, "/api/me/submissions", e.blueTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("blue submissions status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var empty struct {
+		Submissions []json.RawMessage `json:"submissions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &empty); err != nil {
+		t.Fatalf("decode blue submissions %q: %v", rec.Body.String(), err)
+	}
+	if len(empty.Submissions) != 0 {
+		t.Fatalf("blue submissions = %s, want empty", rec.Body.String())
 	}
 }
 
