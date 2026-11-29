@@ -6,10 +6,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/decimo/shrike/internal/store/db"
 )
+
+func commitTx(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
 
 func TestPauseAndResumeRound(t *testing.T) {
 	env, eventID := seedRoundEvent(t, "running", "file")
@@ -30,7 +38,7 @@ func TestPauseAndResumeRound(t *testing.T) {
 	if err := PauseTx(ctx, tx, eventID); err != nil {
 		t.Fatalf("PauseTx: %v", err)
 	}
-	tx.Commit(ctx)
+	commitTx(t, ctx, tx)
 	var paused pgtype.Timestamptz
 	if err := env.pool.QueryRow(ctx, `SELECT paused_at FROM rounds WHERE id=$1`, roundRow.ID).Scan(&paused); err != nil {
 		t.Fatalf("load paused: %v", err)
@@ -42,7 +50,7 @@ func TestPauseAndResumeRound(t *testing.T) {
 	if err := ResumeTx(ctx, tx, eventID); err != nil {
 		t.Fatalf("ResumeTx: %v", err)
 	}
-	tx.Commit(ctx)
+	commitTx(t, ctx, tx)
 	var pausedAfter pgtype.Timestamptz
 	if err := env.pool.QueryRow(ctx, `SELECT paused_at FROM rounds WHERE id=$1`, roundRow.ID).Scan(&pausedAfter); err != nil {
 		t.Fatalf("load paused: %v", err)
@@ -82,7 +90,7 @@ func TestFinishWithoutRoundCancelsPendingJobs(t *testing.T) {
 	if err := FinishTx(ctx, tx, eventID); err != nil {
 		t.Fatalf("FinishTx: %v", err)
 	}
-	tx.Commit(ctx)
+	commitTx(t, ctx, tx)
 	var pending int
 	if err := env.pool.QueryRow(ctx,
 		`SELECT count(*) FROM jobs WHERE status='pending' AND kind IN ('round.start','round.settle')
@@ -111,7 +119,7 @@ func TestFinishTxEnqueuesImmediateSettle(t *testing.T) {
 	if err := FinishTx(ctx, tx, eventID); err != nil {
 		t.Fatalf("FinishTx: %v", err)
 	}
-	tx.Commit(ctx)
+	commitTx(t, ctx, tx)
 	var runAt time.Time
 	if err := env.pool.QueryRow(ctx,
 		`SELECT run_at FROM jobs WHERE kind='round.settle' AND (payload->>'event_id')::bigint=$1 ORDER BY id DESC LIMIT 1`,

@@ -186,6 +186,62 @@ TEST_DOCKER=1 TEST_DOCKER_IMAGE=busybox:1.36 \
 
 未设置 `TEST_DOCKER` 时该测试 SKIP；CI 不要求 Docker-in-Docker。
 
+## M3 回合、Flag 与计分
+
+M3 把 M2 的容器生命周期接成完整 AWD 比赛：按回合轮换 Flag、调度 Checker、接收提交、结算分数并维护排行榜快照。`internal/round/three_round_test.go` 是覆盖“2 队 × 3 回合”的可重复验收测试（蓝队累计 90、红队累计 240、共 6 条快照）。
+
+### 回合
+
+- 默认回合计时 300 秒（事件配置 60–1800 秒）。`start` 入队 `round.start`，启动 `gamebox.provision` 后创建第 1 回合。
+- 回合状态：`scheduled → running → settling → settled`；同一赛事最多一个进行中的回合。
+- `pause` 立即冻结回合计时并取消待执行的 `round.settle`；`resume` 按暂停时长顺延 `ended_at` 并重新入队；`finish` 立即结算当前回合且不创建下一回合。
+- 结算前等待 Checker 结果，默认最多 60 秒（`SETTLE_TIMEOUT_SECONDS`）；超时实例按 DOWN 计并写入 `check_results`。
+- 结算完成后若赛事仍 `running`，自动创建下一回合并入队 `round.start`。
+
+### Flag
+
+- 格式为 `<flag_format>{32 位小写十六进制}`；每次回合轮换。
+- 明文只以 AES-256-GCM 密文保存，同时保存 SHA-256 哈希；密钥由 `SECRET_KEY` 经 HKDF-SHA256 派生。
+- 交付方式：`file` 写入 `flag_file_path`；`checker` 调用 `Checker.Put`；`none` 不交付（预检告警）。
+- 选手接口只在 `rules.show_own_flag=true` 时返回本队当前 Flag；任何接口/日志/审计不返回他队 Flag。
+
+### Checker 与 SLA
+
+- `checker.check` job 为每个运行中的 gamebox 执行检查；脚本 Checker 在独立进程组中运行，超时杀整个进程组。
+- 每次尝试写一行 `check_results`；内部重试次数与间隔来自 `rules.checker_retries`/`checker_grace_seconds`。
+- 每回合每个 gamebox 以最后一次检查作为 SLA 结论；`ok` 得防守分，`mumble`/`down`/`error` 不得分，`down_penalty>0` 时额外扣分。
+
+### 计分与排行榜
+
+- 攻击分 `fixed`：每个有效提交得靶机 `attack_points`；`split`：按该 Flag 的有效提交队伍数均分，向下取整，余数给首个提交。
+- 防守分、手动调整、跨回合累计；排名按累计分降序、最后得分时间升序、队伍创建时间升序。
+- `GET /api/events/{id}/scoreboard` 返回最新快照；`GET /api/events/{id}/scores/history` 返回全部回合历史。
+- 裁判可 `POST /api/admin/score-adjustments` 加减分；已结算回合的调整需要 `POST /api/admin/events/{id}/rounds/{seq}/recompute` 才计入累计。重算会级联更新后续已结算回合。
+
+### 选手与公开 API
+
+```bash
+GET  /api/events/current
+GET  /api/me/gameboxes          # 本队实例、端口、己方 Flag
+GET  /api/me/submissions        # 本队提交记录
+POST /api/submissions           # {"flag":"flag{...}"}
+GET  /api/events/{id}/scoreboard
+GET  /api/events/{id}/scores/history
+```
+
+### 安全与限流
+
+- 提交需登录且属于已批准队伍；同一队伍同一回合对同一实例只能成功一次（唯一索引兜底）。
+- 默认每队 10 次/分钟提交限流；格式错误也计入限流。
+- Flag 明文不写日志；提交日志只记录哈希/结果。
+- 反作弊异常告警、导出、压测属于 M5；实时临时榜/WebSocket/大屏/UI 属于 M4。
+
+### 已知边界
+
+- M3 不改变 M2 的容器编排；重置/对账仍由 M2 API 提供。
+- 回合重算为同步 API；大规模赛事重算性能在 M5 压测。
+- 多实例部署不在 v1 范围；事件锁为进程内单实例锁。
+
 ## 管理端 UI（M1）
 
 前端代码在 `web/`（React 19 + TanStack Router/Query + Tailwind），`pnpm -C web build` 的产物输出到 `internal/webui/dist` 并由 Go 服务内嵌：开发时用 Vite（`make web`，默认代理 `:8080`），生产/验收时直接访问平台端口即可，无需单独部署前端。
@@ -222,7 +278,7 @@ TEST_DOCKER=1 TEST_DOCKER_IMAGE=busybox:1.36 \
 
 ### UI 边界（M1）
 
-当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 尚未接入（M2 后端已提供 API）；回合、比分、Flag 下发与实时榜单随 M3/M4 提供。
+当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 尚未接入（M2 后端已提供 API）；回合、比分与 Flag 下发的后端接口已由 M3 提供（见上文“M3 回合、Flag 与计分”），页面与实时榜单仍随 M4 提供。
 
 ## 检查
 
