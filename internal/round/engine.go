@@ -117,12 +117,26 @@ func (e *Engine) HandleStartJob(ctx context.Context, payload json.RawMessage) er
 	if err := e.rotateAndInject(ctx, ev, roundRow, details); err != nil {
 		e.log.Warn("flag rotation completed with failures", "event_id", p.EventID, "round_id", roundRow.ID, "error", err)
 	}
+	// Rotation can mark gameboxes status=error; re-read so checks only go to
+	// boxes that are still running.
+	details, err = e.gameboxes.DetailsForEvent(ctx, p.EventID)
+	if err != nil {
+		return err
+	}
 	if err := e.enqueueChecks(ctx, roundRow, details); err != nil {
 		return err
 	}
 	if roundRow.EndedAt.Valid {
-		if _, err := EnqueueSettle(ctx, e.q, p.EventID, roundRow.ID, roundRow.EndedAt.Time); err != nil {
+		pending, err := e.q.CountPendingRoundJobs(ctx, db.CountPendingRoundJobsParams{
+			Kind: JobKindRoundSettle, EventID: p.EventID, RoundID: roundRow.ID,
+		})
+		if err != nil {
 			return err
+		}
+		if pending == 0 {
+			if _, err := EnqueueSettle(ctx, e.q, p.EventID, roundRow.ID, roundRow.EndedAt.Time); err != nil {
+				return err
+			}
 		}
 	}
 	e.audit(ctx, p.EventID, roundRow.ID, "round.started", map[string]any{"seq": roundRow.Seq, "gameboxes": len(details)})
@@ -220,6 +234,15 @@ func (e *Engine) enqueueChecks(ctx context.Context, roundRow db.Round, details [
 			return err
 		}
 		if count > 0 {
+			continue
+		}
+		pending, err := e.q.CountPendingCheckJobs(ctx, db.CountPendingCheckJobsParams{
+			RoundID: roundRow.ID, GameboxID: detail.Gamebox.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if pending > 0 {
 			continue
 		}
 		if _, err := EnqueueCheck(ctx, e.q, roundRow.EventID, roundRow.ID, detail.Gamebox.ID); err != nil {

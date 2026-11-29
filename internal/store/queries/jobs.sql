@@ -50,3 +50,15 @@ WHERE status='pending' AND kind LIKE 'gamebox.%'
 UPDATE jobs SET status='canceled', updated_at=now()
 WHERE status='pending' AND kind=sqlc.arg(kind)
   AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint;
+
+-- name: CountPendingCheckJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='checker.check'
+  AND (payload->>'round_id')::bigint = sqlc.arg(round_id)::bigint
+  AND (payload->>'gamebox_id')::bigint = sqlc.arg(gamebox_id)::bigint;
+
+-- name: CountPendingRoundJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind=sqlc.arg(kind)
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint
+  AND (payload->>'round_id')::bigint = sqlc.arg(round_id)::bigint;

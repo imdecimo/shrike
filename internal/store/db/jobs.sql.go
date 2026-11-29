@@ -87,6 +87,45 @@ func (q *Queries) CompleteJob(ctx context.Context, id int64) error {
 	return err
 }
 
+const countPendingCheckJobs = `-- name: CountPendingCheckJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='checker.check'
+  AND (payload->>'round_id')::bigint = $1::bigint
+  AND (payload->>'gamebox_id')::bigint = $2::bigint
+`
+
+type CountPendingCheckJobsParams struct {
+	RoundID   int64 `json:"round_id"`
+	GameboxID int64 `json:"gamebox_id"`
+}
+
+func (q *Queries) CountPendingCheckJobs(ctx context.Context, arg CountPendingCheckJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingCheckJobs, arg.RoundID, arg.GameboxID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingRoundJobs = `-- name: CountPendingRoundJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind=$1
+  AND (payload->>'event_id')::bigint = $2::bigint
+  AND (payload->>'round_id')::bigint = $3::bigint
+`
+
+type CountPendingRoundJobsParams struct {
+	Kind    string `json:"kind"`
+	EventID int64  `json:"event_id"`
+	RoundID int64  `json:"round_id"`
+}
+
+func (q *Queries) CountPendingRoundJobs(ctx context.Context, arg CountPendingRoundJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingRoundJobs, arg.Kind, arg.EventID, arg.RoundID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const enqueueJob = `-- name: EnqueueJob :one
 INSERT INTO jobs (kind, payload, run_at, max_attempts)
 VALUES ($1, $2, $3, $4) RETURNING id, kind, payload, run_at, status, attempts, max_attempts, locked_by, locked_at, last_error, created_at, updated_at

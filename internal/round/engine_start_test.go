@@ -150,5 +150,54 @@ func TestHandleStartJobIsIdempotentForFlags(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatalf("second start rotated the same round's flag")
 	}
-	_ = roundRow
+	var checks, settles int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FILTER (WHERE kind='checker.check'), count(*) FILTER (WHERE kind='round.settle')
+		 FROM jobs WHERE status='pending' AND (payload->>'round_id')::bigint=$1`, roundRow.ID).Scan(&checks, &settles); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if checks != 1 || settles != 1 {
+		t.Fatalf("after two starts: %d checks / %d settles, want 1/1", checks, settles)
+	}
+}
+
+func TestHandleStartJobSkipsChecksForBoxesThatFailFlagInjection(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx,
+		`INSERT INTO targets (event_id,name,image,internal_port,flag_delivery,checker_type,checker_path)
+		 VALUES ($1,'broken','nginx:latest',81,'file','script','check.sh')`, eventID); err != nil {
+		t.Fatalf("insert broken target: %v", err)
+	}
+	if _, err := env.engine.gameboxes.Provision(ctx, eventID); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if _, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		t.Fatalf("CreateRound: %v", err)
+	}
+	payload, _ := json.Marshal(StartPayload{EventID: eventID, Seq: 1})
+	if err := env.engine.HandleStartJob(ctx, payload); err != nil {
+		t.Fatalf("HandleStartJob: %v", err)
+	}
+	var checks int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE kind='checker.check' AND (payload->>'event_id')::bigint=$1`,
+		eventID).Scan(&checks); err != nil {
+		t.Fatalf("count checks: %v", err)
+	}
+	if checks != 1 {
+		t.Fatalf("checks = %d, want 1: a box that failed flag injection must not be checked", checks)
+	}
+	var status string
+	if err := env.pool.QueryRow(ctx,
+		`SELECT g.status FROM gameboxes g JOIN targets t ON t.id=g.target_id WHERE t.name='broken'`,
+	).Scan(&status); err != nil {
+		t.Fatalf("load broken gamebox: %v", err)
+	}
+	if status != "error" {
+		t.Fatalf("broken gamebox status = %q, want error", status)
+	}
 }
