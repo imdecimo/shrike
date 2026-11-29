@@ -209,3 +209,61 @@ export type BatchSubmissionResult = {
 }
 
 export type ResetResult = { gamebox_id: number; host_port: number; port_changed: boolean }
+
+export type GameboxView = {
+  id: number
+  event_id: number
+  team_id: number
+  team_name: string
+  target_id: number
+  target_name: string
+  internal_port: number
+  container_id?: string
+  host_port?: number
+  status: 'pending' | 'creating' | 'running' | 'stopped' | 'error' | 'removed'
+  last_error?: string
+  created_at: string
+  updated_at: string
+}
+
+export type RoundView = {
+  id: number
+  event_id: number
+  seq: number
+  status: 'scheduled' | 'running' | 'settling' | 'settled' | 'aborted'
+  planned_start_at: string
+  started_at: string | null
+  ended_at: string | null
+  paused_at: string | null
+}
+
+export type AdjustmentView = {
+  id: number
+  event_id: number
+  team_id: number
+  round_id: number
+  points: number
+  reason: string
+  created_by: number | null
+  created_at: string
+}
+
+export type AdminBulletin = {
+  id: number
+  event_id: number
+  title: string
+  body: string
+  severity: 'info' | 'warning' | 'critical'
+  published_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type Overview = {
+  event_id: number
+  event_status: EventStatus
+  round: RoundInfo | null
+  gameboxes: { pending: number; creating: number; running: number; stopped: number; error: number; removed: number; total: number }
+  checks: { ok: number; mumble: number; down: number; error: number; total: number }
+  submissions: { total: number; last_minute: number }
+}

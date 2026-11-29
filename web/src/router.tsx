@@ -4,6 +4,7 @@ import { ErrorState } from './components/ErrorState'
 import { useMe, useSetupStatus } from './lib/auth'
 import { AdminPage } from './pages/AdminPage'
 import { EventDetailPage } from './pages/admin/EventDetailPage'
+import { EventLivePage } from './pages/admin/EventLivePage'
 import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
 import { PlayPage } from './pages/play/PlayPage'
@@ -80,6 +81,12 @@ const adminEventDetailRoute = createRoute({
   component: EventDetailPage,
 })
 
+const adminEventLiveRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/events/$eventId/live',
+  component: EventLivePage,
+})
+
 const screenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/screen',
@@ -112,6 +119,7 @@ export const router = createRouter({
     adminRoute,
     adminEventsRoute,
     adminEventDetailRoute,
+    adminEventLiveRoute,
     screenRoute,
     playRoute,
     playTeamRoute,

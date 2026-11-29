@@ -246,6 +246,13 @@ export function EventDetailPage() {
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-semibold">{event.name}</h1>
               <Badge variant={status.variant}>{status.label}</Badge>
+              <Link
+                to="/admin/events/$eventId/live"
+                params={{ eventId: String(event.id) }}
+                className="text-sm text-cyan-300 hover:underline"
+              >
+                进入实时运维台 →
+              </Link>
             </div>
             <p className="text-sm text-slate-400">
               赛事 #{event.id} · 创建于{' '}

@@ -1,0 +1,119 @@
+import { useEffect, useReducer } from 'react'
+import { useParams } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { consoleApi } from '@/lib/console'
+import { useEventRole } from '@/lib/eventRole'
+import { connectRealtime, wsURL } from '@/lib/realtime'
+import type { RealtimeTopic } from '@/lib/types'
+import { RoundClock } from '@/pages/screen/RoundClock'
+import { applyMessage, initialScreenState } from '@/pages/screen/state'
+
+const staffTopics: RealtimeTopic[] = ['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']
+
+export function EventLivePage() {
+  const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
+  const id = Number(eventId)
+  const role = useEventRole(id)
+  const canWrite = role.role === 'platform_admin' || role.role === 'admin'
+  const [state, dispatch] = useReducer(applyMessage, initialScreenState)
+
+  const overview = useQuery({
+    queryKey: ['console-overview', id],
+    queryFn: () => consoleApi.overview(id),
+    enabled: id > 0,
+    refetchInterval: 5000,
+    retry: false,
+  })
+
+  useEffect(() => {
+    if (id <= 0) return
+    const client = connectRealtime({
+      url: wsURL(id, staffTopics),
+      onMessage: (msg) => dispatch(msg),
+    })
+    return () => client.close()
+  }, [id])
+
+  if (role.isLoading) {
+    return <p className="text-slate-400">正在确认权限…</p>
+  }
+  if (role.role === 'none') {
+    return (
+      <section className="space-y-3">
+        <h1 className="text-2xl font-semibold">无权访问</h1>
+        <p className="text-sm text-slate-400">只有平台管理员或该赛事的 Staff 可以打开实时运维台。</p>
+      </section>
+    )
+  }
+
+  const data = overview.data?.overview
+  return (
+    <section className="space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">实时运维台</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            赛事 #{id}
+            {data ? ` · ${data.event_status}` : ''}
+            {!canWrite ? ' · 只读（referee）' : ''}
+          </p>
+        </div>
+        {!canWrite ? <Badge variant="warning">只读</Badge> : null}
+      </header>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Card><CardHeader><CardTitle className="text-sm text-slate-400">靶机运行</CardTitle></CardHeader>
+          <CardContent className="text-2xl font-semibold">
+            {data ? `${data.gameboxes.running} / ${data.gameboxes.total}` : '—'}
+          </CardContent>
+        </Card>
+        <Card><CardHeader><CardTitle className="text-sm text-slate-400">检查正常</CardTitle></CardHeader>
+          <CardContent className="text-2xl font-semibold">
+            {data ? `${data.checks.ok} / ${data.checks.total}` : '—'}
+          </CardContent>
+        </Card>
+        <Card><CardHeader><CardTitle className="text-sm text-slate-400">有效提交</CardTitle></CardHeader>
+          <CardContent className="text-2xl font-semibold">{data ? data.submissions.total : '—'}</CardContent>
+        </Card>
+        <Card><CardHeader><CardTitle className="text-sm text-slate-400">最近 1 分钟</CardTitle></CardHeader>
+          <CardContent className="text-2xl font-semibold">{data ? data.submissions.last_minute : '—'}</CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <RoundClock round={state.round.round} eventStatus={state.round.event_status} />
+        <Card>
+          <CardHeader><CardTitle>实时排名</CardTitle></CardHeader>
+          <CardContent>
+            {state.scoreboard.scores.slice(0, 5).map((row) => (
+              <div key={row.team_id} className="flex items-center justify-between border-t border-white/5 py-2 text-sm">
+                <span>{row.rank}. {row.team_name}</span>
+                <span className="font-mono">{row.live_total}</span>
+              </div>
+            ))}
+            {state.scoreboard.scores.length === 0 ? (
+              <p className="text-sm text-slate-500">等待实时分数</p>
+            ) : null}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle>攻击动态</CardTitle></CardHeader>
+        <CardContent className="space-y-1">
+          {state.submissions.slice(0, 10).map((item) => (
+            <div key={item.id} className="flex items-center justify-between text-sm">
+              <span className="truncate">{item.submitter_team_name} → {item.victim_team_name} / {item.target_name}</span>
+              <span className="font-mono text-emerald-300">+{item.points}</span>
+            </div>
+          ))}
+          {state.submissions.length === 0 ? (
+            <p className="text-sm text-slate-500">暂无提交</p>
+          ) : null}
+        </CardContent>
+      </Card>
+    </section>
+  )
+}
