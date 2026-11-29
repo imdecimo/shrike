@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { consoleApi } from '@/lib/console'
 import { eventsApi } from '@/lib/events'
 import { teamsApi } from '@/lib/teams'
-import type { Event, EventStatus, GameboxView, RealtimeMessage, RoundView, Team } from '@/lib/types'
+import type { AdminBulletin, Event, EventStatus, GameboxView, RealtimeMessage, RoundView, Team } from '@/lib/types'
 import { EventLivePage } from './EventLivePage'
 
 const realtime = vi.hoisted(() => ({
@@ -68,6 +68,10 @@ const runningRound: RoundView = {
 const blueTeam: Team = {
   id: 1, event_id: 7, name: 'Blue', affiliation: '', invite_code: 'a',
   status: 'approved', member_count: 2, created_at: '', updated_at: '',
+}
+const draftBulletin: AdminBulletin = {
+  id: 1, event_id: 7, title: '维护通知', body: '十分钟后开始', severity: 'warning',
+  published_at: null, created_at: '', updated_at: '',
 }
 
 function overviewWith(eventStatus: EventStatus) {
@@ -323,6 +327,47 @@ describe('EventLivePage', () => {
       })
     })
     expect(await screen.findByText('该回合已结算，需要重算后分数才会更新。')).toBeInTheDocument()
+  })
+
+  it('manages bulletins from the console as an admin', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [draftBulletin] })
+    vi.mocked(consoleApi.createBulletin).mockResolvedValue({ bulletin: draftBulletin })
+    vi.mocked(consoleApi.publishBulletin).mockResolvedValue({
+      bulletin: { ...draftBulletin, published_at: '2026-11-29T00:00:00Z' },
+    })
+    vi.mocked(consoleApi.deleteBulletin).mockResolvedValue(undefined)
+    renderPage()
+    expect(await screen.findByText('维护通知')).toBeInTheDocument()
+    expect(screen.getByText('草稿')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '开赛' } })
+    fireEvent.change(screen.getByLabelText('内容'), { target: { value: '五分钟后开始' } })
+    fireEvent.click(screen.getByRole('button', { name: '新建公告' }))
+    await waitFor(() =>
+      expect(consoleApi.createBulletin).toHaveBeenCalledWith(7, {
+        title: '开赛', body: '五分钟后开始', severity: 'info', published: false,
+      }),
+    )
+    await waitFor(() => expect(vi.mocked(consoleApi.bulletins).mock.calls.length).toBeGreaterThan(1))
+
+    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    await waitFor(() => expect(consoleApi.publishBulletin).toHaveBeenCalledWith(7, 1))
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(confirm).toHaveBeenCalledWith('确定删除该公告吗？')
+    await waitFor(() => expect(consoleApi.deleteBulletin).toHaveBeenCalledWith(7, 1))
+  })
+
+  it('shows bulletins read-only to referees', async () => {
+    auth.role = 'referee'
+    vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [draftBulletin] })
+    renderPage()
+    expect(await screen.findByText('维护通知')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建公告' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '发布' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
   })
 
   it('refetches rounds when the live round changes over the socket', async () => {

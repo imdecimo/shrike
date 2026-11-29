@@ -12,6 +12,7 @@ import { teamsApi } from '@/lib/teams'
 import type { EventAction, EventStatus, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
+import { BulletinPanel } from './BulletinPanel'
 import { InstanceMatrix } from './InstanceMatrix'
 import { RoundOpsPanel } from './RoundOpsPanel'
 
@@ -126,6 +127,34 @@ export function EventLivePage() {
       await refreshRounds()
       adjust.reset()
     },
+  })
+
+  const bulletinsQuery = useQuery({
+    queryKey: ['console-bulletins', id],
+    queryFn: () => consoleApi.bulletins(id),
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    retry: false,
+  })
+  const refreshBulletins = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['console-bulletins', id] })
+  }
+  const createBulletin = useMutation({
+    mutationFn: (input: { title: string; body: string; severity: 'info' | 'warning' | 'critical'; published: boolean }) =>
+      consoleApi.createBulletin(id, input),
+    onSuccess: refreshBulletins,
+  })
+  const updateBulletin = useMutation({
+    mutationFn: ({ id: bulletinId, ...input }: { id: number; title: string; body: string; severity: 'info' | 'warning' | 'critical' }) =>
+      consoleApi.updateBulletin(id, bulletinId, input),
+    onSuccess: refreshBulletins,
+  })
+  const publishBulletin = useMutation({
+    mutationFn: (bulletinId: number) => consoleApi.publishBulletin(id, bulletinId),
+    onSuccess: refreshBulletins,
+  })
+  const deleteBulletin = useMutation({
+    mutationFn: (bulletinId: number) => consoleApi.deleteBulletin(id, bulletinId),
+    onSuccess: refreshBulletins,
   })
 
   const handleReset = (gameboxId: number) => {
@@ -299,6 +328,18 @@ export function EventLivePage() {
           ) : null}
         </div>
       ) : null}
+
+      <BulletinPanel
+        bulletins={bulletinsQuery.data?.bulletins ?? []}
+        canWrite={canAdmin}
+        pending={createBulletin.isPending || updateBulletin.isPending || publishBulletin.isPending || deleteBulletin.isPending}
+        onCreate={(input) => createBulletin.mutate(input)}
+        onUpdate={(bulletinId, input) => updateBulletin.mutate({ id: bulletinId, ...input })}
+        onPublish={(bulletinId) => publishBulletin.mutate(bulletinId)}
+        onDelete={(bulletinId) => {
+          if (window.confirm('确定删除该公告吗？')) deleteBulletin.mutate(bulletinId)
+        }}
+      />
 
       <Card>
         <CardHeader><CardTitle>攻击动态</CardTitle></CardHeader>
