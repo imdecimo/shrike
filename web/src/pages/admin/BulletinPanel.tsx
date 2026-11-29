@@ -20,8 +20,8 @@ export function BulletinPanel({
   bulletins: AdminBulletin[]
   canWrite: boolean
   pending: boolean
-  onCreate: (input: { title: string; body: string; severity: AdminBulletin['severity']; published: boolean }) => void
-  onUpdate: (id: number, input: { title: string; body: string; severity: AdminBulletin['severity'] }) => void
+  onCreate: (input: { title: string; body: string; severity: AdminBulletin['severity']; published: boolean }) => Promise<void>
+  onUpdate: (id: number, input: { title: string; body: string; severity: AdminBulletin['severity'] }) => Promise<void>
   onPublish: (id: number) => void
   onDelete: (id: number) => void
 }) {
@@ -46,12 +46,16 @@ export function BulletinPanel({
     setSeverity(item.severity)
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!title.trim() || !body.trim()) return
-    if (editing) {
-      onUpdate(editing.id, { title: title.trim(), body: body.trim(), severity })
-    } else {
-      onCreate({ title: title.trim(), body: body.trim(), severity, published: publishNow })
+    try {
+      if (editing) {
+        await onUpdate(editing.id, { title: title.trim(), body: body.trim(), severity })
+      } else {
+        await onCreate({ title: title.trim(), body: body.trim(), severity, published: publishNow })
+      }
+    } catch {
+      return
     }
     reset()
   }

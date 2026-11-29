@@ -359,6 +359,27 @@ describe('EventLivePage', () => {
     await waitFor(() => expect(consoleApi.deleteBulletin).toHaveBeenCalledWith(7, 1))
   })
 
+  it('skips the bulletin delete when the confirmation is cancelled', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [draftBulletin] })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }))
+    expect(confirm).toHaveBeenCalledWith('确定删除该公告吗？')
+    expect(consoleApi.deleteBulletin).not.toHaveBeenCalled()
+  })
+
+  it('surfaces bulletin write failures and keeps the form', async () => {
+    vi.mocked(consoleApi.createBulletin).mockRejectedValue(new Error('公告创建失败'))
+    renderPage()
+    await screen.findByText('还没有公告。')
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '开赛' } })
+    fireEvent.change(screen.getByLabelText('内容'), { target: { value: '五分钟后开始' } })
+    fireEvent.click(screen.getByRole('button', { name: '新建公告' }))
+    expect(await screen.findByText('公告创建失败')).toBeInTheDocument()
+    expect(screen.getByLabelText('标题')).toHaveValue('开赛')
+    expect(screen.getByLabelText('内容')).toHaveValue('五分钟后开始')
+  })
+
   it('shows bulletins read-only to referees', async () => {
     auth.role = 'referee'
     vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [draftBulletin] })

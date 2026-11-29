@@ -329,17 +329,35 @@ export function EventLivePage() {
         </div>
       ) : null}
 
-      <BulletinPanel
-        bulletins={bulletinsQuery.data?.bulletins ?? []}
-        canWrite={canAdmin}
-        pending={createBulletin.isPending || updateBulletin.isPending || publishBulletin.isPending || deleteBulletin.isPending}
-        onCreate={(input) => createBulletin.mutate(input)}
-        onUpdate={(bulletinId, input) => updateBulletin.mutate({ id: bulletinId, ...input })}
-        onPublish={(bulletinId) => publishBulletin.mutate(bulletinId)}
-        onDelete={(bulletinId) => {
-          if (window.confirm('确定删除该公告吗？')) deleteBulletin.mutate(bulletinId)
-        }}
-      />
+      <div className="space-y-2">
+        <BulletinPanel
+          bulletins={bulletinsQuery.data?.bulletins ?? []}
+          canWrite={canAdmin}
+          pending={createBulletin.isPending || updateBulletin.isPending || publishBulletin.isPending || deleteBulletin.isPending}
+          onCreate={async (input) => {
+            await createBulletin.mutateAsync(input)
+          }}
+          onUpdate={async (bulletinId, input) => {
+            await updateBulletin.mutateAsync({ id: bulletinId, ...input })
+          }}
+          onPublish={(bulletinId) => publishBulletin.mutate(bulletinId)}
+          onDelete={(bulletinId) => {
+            if (window.confirm('确定删除该公告吗？')) deleteBulletin.mutate(bulletinId)
+          }}
+        />
+        {mutationError(createBulletin.error) ? (
+          <p className="text-sm text-red-400">{mutationError(createBulletin.error)}</p>
+        ) : null}
+        {mutationError(updateBulletin.error) ? (
+          <p className="text-sm text-red-400">{mutationError(updateBulletin.error)}</p>
+        ) : null}
+        {mutationError(publishBulletin.error) ? (
+          <p className="text-sm text-red-400">{mutationError(publishBulletin.error)}</p>
+        ) : null}
+        {mutationError(deleteBulletin.error) ? (
+          <p className="text-sm text-red-400">{mutationError(deleteBulletin.error)}</p>
+        ) : null}
+      </div>
 
       <Card>
         <CardHeader><CardTitle>攻击动态</CardTitle></CardHeader>
