@@ -222,7 +222,7 @@ describe('EventLivePage', () => {
       adjustment: {
         id: 5, event_id: 7, team_id: 1, round_id: 2, points: -20, reason: '迟到', created_by: 1, created_at: '',
       },
-      recompute_required: true,
+      recompute_required: false,
     })
     renderPage()
     await screen.findByRole('option', { name: 'Blue' })
@@ -235,5 +235,91 @@ describe('EventLivePage', () => {
         event_id: 7, team_id: 1, round_id: 2, points: -20, reason: '迟到',
       }),
     )
+  })
+
+  it('nudges a recompute after adjusting a settled round', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(consoleApi.overview).mockResolvedValue(overviewWith('finished'))
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound] })
+    vi.mocked(teamsApi.list).mockResolvedValue({ teams: [blueTeam] })
+    vi.mocked(consoleApi.createAdjustment).mockResolvedValue({
+      adjustment: {
+        id: 6, event_id: 7, team_id: 1, round_id: 1, points: -20, reason: '迟到', created_by: 1, created_at: '',
+      },
+      recompute_required: true,
+    })
+    vi.mocked(consoleApi.recompute).mockResolvedValue({ rounds: 1 })
+    renderPage()
+    await screen.findByRole('option', { name: 'Blue' })
+    fireEvent.change(screen.getByLabelText('队伍'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('分值'), { target: { value: '-20' } })
+    fireEvent.change(screen.getByLabelText('原因'), { target: { value: '迟到' } })
+    fireEvent.click(screen.getByRole('button', { name: '记录加减分' }))
+    expect(await screen.findByText('该回合已结算，需要重算后分数才会更新。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '立即重算' }))
+    expect(confirm).toHaveBeenCalledWith('从第 1 回合起重算全部已结算回合？')
+    await waitFor(() => expect(consoleApi.recompute).toHaveBeenCalledWith(7, 1))
+  })
+
+  it('clears the recompute notice when a new adjustment starts', async () => {
+    vi.mocked(consoleApi.overview).mockResolvedValue(overviewWith('finished'))
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound] })
+    vi.mocked(teamsApi.list).mockResolvedValue({ teams: [blueTeam] })
+    let resolveSecond: ((value: Awaited<ReturnType<typeof consoleApi.createAdjustment>>) => void) | undefined
+    vi.mocked(consoleApi.createAdjustment)
+      .mockResolvedValueOnce({
+        adjustment: {
+          id: 6, event_id: 7, team_id: 1, round_id: 1, points: -20, reason: '迟到', created_by: 1, created_at: '',
+        },
+        recompute_required: true,
+      })
+      .mockImplementationOnce(() =>
+        new Promise<Awaited<ReturnType<typeof consoleApi.createAdjustment>>>((resolve) => {
+          resolveSecond = resolve
+        }),
+      )
+    renderPage()
+    await screen.findByRole('option', { name: 'Blue' })
+
+    const submit = (reason: string) => {
+      fireEvent.change(screen.getByLabelText('队伍'), { target: { value: '1' } })
+      fireEvent.change(screen.getByLabelText('分值'), { target: { value: '-20' } })
+      fireEvent.change(screen.getByLabelText('原因'), { target: { value: reason } })
+      fireEvent.click(screen.getByRole('button', { name: '记录加减分' }))
+    }
+
+    submit('迟到')
+    await screen.findByText('该回合已结算，需要重算后分数才会更新。')
+    submit('再次迟到')
+    await waitFor(() =>
+      expect(screen.queryByText('该回合已结算，需要重算后分数才会更新。')).not.toBeInTheDocument(),
+    )
+    await act(async () => {
+      resolveSecond?.({
+        adjustment: {
+          id: 7, event_id: 7, team_id: 1, round_id: 1, points: -5, reason: '再次迟到', created_by: 1, created_at: '',
+        },
+        recompute_required: true,
+      })
+    })
+    expect(await screen.findByText('该回合已结算，需要重算后分数才会更新。')).toBeInTheDocument()
+  })
+
+  it('refetches rounds when the live round changes over the socket', async () => {
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [runningRound] })
+    renderPage()
+    await waitFor(() => expect(consoleApi.rounds).toHaveBeenCalled())
+    const callsBefore = vi.mocked(consoleApi.rounds).mock.calls.length
+    await waitFor(() => expect(realtime.handler).not.toBeNull())
+    act(() => {
+      realtime.handler!({
+        type: 'snapshot', topic: 'round', seq: 1, at: '',
+        data: {
+          event_status: 'running',
+          round: { id: 3, seq: 4, status: 'running', started_at: null, ended_at: null, paused_at: null },
+        },
+      })
+    })
+    await waitFor(() => expect(vi.mocked(consoleApi.rounds).mock.calls.length).toBeGreaterThan(callsBefore))
   })
 })

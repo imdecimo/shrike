@@ -580,8 +580,12 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Authorize before parsing the body: non-staff must not learn whether their
-	// action string was malformed.
-	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin) {
+	// action string was malformed. Referees are staff too, but only the
+	// pause/resume actions below are theirs.
+	su, _ := sessionFrom(r.Context())
+	role := h.eventRole(r.Context(), id, su.UserID, su.Role)
+	if role != eventRolePlatformRoot && role != eventRoleAdmin && role != eventRoleReferee {
+		writeError(w, http.StatusForbidden, "forbidden", "无权访问该赛事")
 		return
 	}
 	var req struct {
@@ -593,6 +597,10 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 	action, ok := parseEventAction(req.Action)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_action", "操作不合法")
+		return
+	}
+	if role == eventRoleReferee && action != event.ActionPause && action != event.ActionResume {
+		writeError(w, http.StatusForbidden, "forbidden", "裁判只能暂停或恢复比赛")
 		return
 	}
 	if h.pool == nil {
@@ -689,7 +697,6 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	su, _ := sessionFrom(r.Context())
 	h.auditEvent(r, &su.UserID, id, "event.status_changed", map[string]any{
 		"action": string(action), "from": string(current), "to": string(next),
 	})

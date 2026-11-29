@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react'
+import { useEffect, useReducer, useRef } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
@@ -75,6 +75,7 @@ export function EventLivePage() {
     queryKey: ['console-rounds', id],
     queryFn: () => consoleApi.rounds(id),
     enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    refetchInterval: 10_000,
     retry: false,
   })
   const teamsQuery = useQuery({
@@ -108,10 +109,6 @@ export function EventLivePage() {
     mutationFn: (action: EventAction) => eventsApi.transition(id, action),
     onSuccess: refreshRounds,
   })
-  const recompute = useMutation({
-    mutationFn: (seq: number) => consoleApi.recompute(id, seq),
-    onSuccess: refreshRounds,
-  })
   const adjust = useMutation({
     mutationFn: (input: { team_id: number; points: number; reason: string }) =>
       consoleApi.createAdjustment({
@@ -123,11 +120,33 @@ export function EventLivePage() {
       }),
     onSuccess: refreshRounds,
   })
+  const recompute = useMutation({
+    mutationFn: (seq: number) => consoleApi.recompute(id, seq),
+    onSuccess: async () => {
+      await refreshRounds()
+      adjust.reset()
+    },
+  })
 
   const handleReset = (gameboxId: number) => {
     if (!window.confirm('确定重置该实例吗？容器会被重建，端口可能变化。')) return
     reset.mutate(gameboxId)
   }
+
+  const handleRecompute = (seq: number) => {
+    if (!window.confirm(`从第 ${seq} 回合起重算全部已结算回合？`)) return
+    recompute.mutate(seq)
+  }
+
+  const previousRoundID = useRef(state.round.round?.id ?? 0)
+  useEffect(() => {
+    const roundID = state.round.round?.id ?? 0
+    if (previousRoundID.current === roundID) return
+    previousRoundID.current = roundID
+    if (id <= 0 || role.role === 'none') return
+    void queryClient.invalidateQueries({ queryKey: ['console-rounds', id] })
+    void queryClient.invalidateQueries({ queryKey: ['console-adjustments', id] })
+  }, [id, queryClient, role.role, state.round.round?.id])
 
   useEffect(() => {
     if (id <= 0 || role.isLoading || role.role === 'none') return
@@ -249,15 +268,21 @@ export function EventLivePage() {
               if (action === 'finish' && !window.confirm('确定结束比赛吗？')) return
               transition.mutate(action)
             }}
-            onRecompute={(seq) => {
-              if (!window.confirm(`从第 ${seq} 回合起重算全部已结算回合？`)) return
-              recompute.mutate(seq)
-            }}
-            onAdjust={(input) => {
+            onRecompute={handleRecompute}
+            onAdjust={async (input) => {
               if (focusedRoundID === 0) return
-              adjust.mutate(input)
+              adjust.reset()
+              await adjust.mutateAsync(input)
             }}
           />
+          {adjust.data?.recompute_required ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-amber-300">
+              <span>该回合已结算，需要重算后分数才会更新。</span>
+              <Button variant="outline" size="sm" disabled={recompute.isPending} onClick={() => handleRecompute(focusedSeq)}>
+                立即重算
+              </Button>
+            </div>
+          ) : null}
           {mutationError(transition.error) ? (
             <p className="text-sm text-red-400">{mutationError(transition.error)}</p>
           ) : null}

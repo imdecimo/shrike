@@ -35,7 +35,7 @@ export function RoundOpsPanel({
   pending: boolean
   onTransition: (action: EventAction) => void
   onRecompute: (seq: number) => void
-  onAdjust: (input: { team_id: number; points: number; reason: string }) => void
+  onAdjust: (input: { team_id: number; points: number; reason: string }) => void | Promise<void>
 }) {
   const [teamID, setTeamID] = useState('')
   const [points, setPoints] = useState('')
@@ -50,8 +50,10 @@ export function RoundOpsPanel({
     return settled.length > 0 ? settled[0].seq : 0
   }, [rounds])
   const teamName = useMemo(() => new Map(teams.map((t) => [t.id, t.name])), [teams])
+  const focusedRoundID = focused?.id ?? 0
 
   const live = eventStatus === 'running' || eventStatus === 'paused'
+  const canRecompute = eventStatus === 'paused' || eventStatus === 'finished'
 
   return (
     <Card>
@@ -80,7 +82,7 @@ export function RoundOpsPanel({
                   结束
                 </Button>
               ) : null}
-              {recomputeSeq > 0 && !live ? (
+              {recomputeSeq > 0 && canRecompute ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -117,9 +119,13 @@ export function RoundOpsPanel({
             </div>
             <Button
               size="sm"
-              disabled={!teamID || !points || !reason.trim()}
-              onClick={() => {
-                onAdjust({ team_id: Number(teamID), points: Number(points), reason: reason.trim() })
+              disabled={pending || focusedRoundID === 0 || !teamID || !points || !reason.trim()}
+              onClick={async () => {
+                try {
+                  await onAdjust({ team_id: Number(teamID), points: Number(points), reason: reason.trim() })
+                } catch {
+                  return
+                }
                 setTeamID('')
                 setPoints('')
                 setReason('')
