@@ -4,15 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { playerApi } from '@/lib/player'
 import { PlayTeamPage } from './PlayTeamPage'
 
+const auth = vi.hoisted(() => ({
+  me: {
+    isSuccess: true,
+    data: { user: { id: 1, username: 'player', role: 'user' }, csrf_token: '' },
+  },
+}))
+
 afterEach(() => {
   cleanup()
 })
 
 vi.mock('@/lib/auth', () => ({
-  useMe: () => ({
-    isSuccess: true,
-    data: { user: { id: 1, username: 'player', role: 'user' }, csrf_token: '' },
-  }),
+  useMe: () => auth.me,
 }))
 
 vi.mock('@/lib/player', () => ({
@@ -44,6 +48,10 @@ function renderPage() {
 
 describe('PlayTeamPage', () => {
   beforeEach(() => {
+    auth.me = {
+      isSuccess: true,
+      data: { user: { id: 1, username: 'player', role: 'user' }, csrf_token: '' },
+    }
     vi.mocked(playerApi.event).mockResolvedValue(event as never)
     vi.mocked(playerApi.team).mockResolvedValue({ team: null })
     vi.mocked(playerApi.members).mockResolvedValue({ members: [] })
@@ -87,10 +95,59 @@ describe('PlayTeamPage', () => {
     await waitFor(() => expect(playerApi.removeMember).toHaveBeenCalledWith(1, 2))
   })
 
+  it('hides captain controls from a regular member', async () => {
+    auth.me = {
+      isSuccess: true,
+      data: { user: { id: 2, username: 'mate', role: 'user' }, csrf_token: '' },
+    }
+    vi.mocked(playerApi.team).mockResolvedValue({
+      team: { id: 1, name: 'Blue', status: 'approved', invite_code: 'inv-blue', member_count: 2 },
+    } as never)
+    vi.mocked(playerApi.members).mockResolvedValue({
+      members: [
+        { user_id: 1, username: 'cap', role: 'captain' },
+        { user_id: 2, username: 'mate', role: 'member' },
+      ],
+    })
+    renderPage()
+    expect(await screen.findByText('cap')).toBeInTheDocument()
+    expect(screen.queryByText('修改资料')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '移除 cap' })).not.toBeInTheDocument()
+  })
+
+  it('lets the captain rename the team, including clearing affiliation', async () => {
+    vi.mocked(playerApi.team).mockResolvedValue({
+      team: { id: 1, name: 'Blue', affiliation: 'ACME', status: 'approved', invite_code: 'inv-blue', member_count: 1 },
+    } as never)
+    vi.mocked(playerApi.members).mockResolvedValue({
+      members: [{ user_id: 1, username: 'player', role: 'captain' }],
+    })
+    vi.mocked(playerApi.rename).mockResolvedValue({ id: 1, name: 'Blue2' } as never)
+    renderPage()
+    expect(await screen.findByText('修改资料')).toBeInTheDocument()
+    expect(screen.getByLabelText('队名')).toHaveValue('Blue')
+    expect(screen.getByLabelText('单位/学校')).toHaveValue('ACME')
+    fireEvent.change(screen.getByLabelText('队名'), { target: { value: '' } })
+    expect(screen.getByLabelText('队名')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('队名'), { target: { value: 'Blue2' } })
+    fireEvent.change(screen.getByLabelText('单位/学校'), { target: { value: '' } })
+    expect(screen.getByLabelText('单位/学校')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(playerApi.rename).toHaveBeenCalledWith(1, 'Blue2', ''))
+  })
+
   it('hides create/join actions once registration closes', async () => {
     vi.mocked(playerApi.event).mockResolvedValue({ ...event, status: 'running' } as never)
     renderPage()
     expect(await screen.findByText('赛事已进入 running，当前不能创建或加入队伍。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建队伍' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '加入队伍' })).not.toBeInTheDocument()
+  })
+
+  it('hides create/join when registration mode is closed', async () => {
+    vi.mocked(playerApi.event).mockResolvedValue({ ...event, registration_mode: 'closed' } as never)
+    renderPage()
+    expect(await screen.findByText('赛事当前未开放报名，无法创建或加入队伍。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新建队伍' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '加入队伍' })).not.toBeInTheDocument()
   })

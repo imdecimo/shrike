@@ -28,6 +28,11 @@ export function PlayTeamPage() {
   const [name, setName] = useState('')
   const [affiliation, setAffiliation] = useState('')
   const [inviteCode, setInviteCode] = useState('')
+  const [renameDraft, setRenameDraft] = useState<{
+    teamId: number
+    name: string
+    affiliation: string
+  } | null>(null)
 
   const eventQuery = useQuery({ queryKey: ['player-event'], queryFn: playerApi.event, retry: false })
   const teamQuery = useQuery({ queryKey: ['player-team'], queryFn: playerApi.team, retry: false })
@@ -54,8 +59,8 @@ export function PlayTeamPage() {
     onSuccess: refresh,
   })
   const renameTeam = useMutation({
-    mutationFn: () =>
-      playerApi.rename(team!.id, name.trim() || team!.name, affiliation.trim() || team!.affiliation),
+    mutationFn: (draft: { name: string; affiliation: string }) =>
+      playerApi.rename(team!.id, draft.name, draft.affiliation),
     onSuccess: refresh,
   })
   const removeMember = useMutation({
@@ -71,7 +76,11 @@ export function PlayTeamPage() {
   }
 
   const event = eventQuery.data
-  const registrationOpen = event.status === 'registration'
+  const registrationOpen = event.status === 'registration' && event.registration_mode !== 'closed'
+  const registrationClosedReason =
+    event.status !== 'registration'
+      ? `赛事已进入 ${event.status}，当前不能创建或加入队伍。`
+      : '赛事当前未开放报名，无法创建或加入队伍。'
   const myMember = membersQuery.data?.members.find((m) => m.user_id === me.data?.user.id)
   const isCaptain = myMember?.role === 'captain'
 
@@ -80,7 +89,7 @@ export function PlayTeamPage() {
     return (
       <PlayPageShell title="我的队伍" subtitle={registrationOpen ? `${event.name} · 报名阶段` : event.name}>
         {!registrationOpen ? (
-          <p className="text-sm text-amber-300">赛事已进入 {event.status}，当前不能创建或加入队伍。</p>
+          <p className="text-sm text-amber-300">{registrationClosedReason}</p>
         ) : (
           <>
             <div className="flex gap-2">
@@ -132,6 +141,11 @@ export function PlayTeamPage() {
       </PlayPageShell>
     )
   }
+
+  const rename =
+    renameDraft?.teamId === team.id
+      ? renameDraft
+      : { teamId: team.id, name: team.name, affiliation: team.affiliation ?? '' }
 
   return (
     <PlayPageShell
@@ -185,19 +199,23 @@ export function PlayTeamPage() {
           <CardContent className="space-y-3">
             <div className="space-y-1">
               <Label htmlFor="rename-team">队名</Label>
-              <Input id="rename-team" value={name || team.name} onChange={(e) => setName(e.target.value)} />
+              <Input
+                id="rename-team"
+                value={rename.name}
+                onChange={(e) => setRenameDraft({ ...rename, name: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
               <Label htmlFor="rename-affiliation">单位/学校</Label>
               <Input
                 id="rename-affiliation"
-                value={affiliation || team.affiliation}
-                onChange={(e) => setAffiliation(e.target.value)}
+                value={rename.affiliation}
+                onChange={(e) => setRenameDraft({ ...rename, affiliation: e.target.value })}
               />
             </div>
             <Button
-              disabled={renameTeam.isPending}
-              onClick={() => renameTeam.mutate()}
+              disabled={renameTeam.isPending || !rename.name.trim()}
+              onClick={() => renameTeam.mutate({ name: rename.name, affiliation: rename.affiliation })}
             >
               保存
             </Button>
