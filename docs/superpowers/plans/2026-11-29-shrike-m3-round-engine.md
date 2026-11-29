@@ -1117,17 +1117,27 @@ func Settle(in Input) Result {
 		}
 		out = append(out, *ts)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Cumulative != out[j].Cumulative {
-			return out[i].Cumulative > out[j].Cumulative
+	// Result.Teams stays in input order; rank is carried in TeamScore.Rank so
+	// callers can insert snapshots per team without relying on slice order.
+	ranked := append([]TeamScore(nil), out...)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].Cumulative != ranked[j].Cumulative {
+			return ranked[i].Cumulative > ranked[j].Cumulative
 		}
-		if !out[i].LastScoreAt.Equal(out[j].LastScoreAt) {
-			return out[i].LastScoreAt.Before(out[j].LastScoreAt)
+		if !ranked[i].LastScoreAt.Equal(ranked[j].LastScoreAt) {
+			return ranked[i].LastScoreAt.Before(ranked[j].LastScoreAt)
 		}
-		return created[out[i].TeamID].Before(created[out[j].TeamID])
+		if !created[ranked[i].TeamID].Equal(created[ranked[j].TeamID]) {
+			return created[ranked[i].TeamID].Before(created[ranked[j].TeamID])
+		}
+		return ranked[i].TeamID < ranked[j].TeamID
 	})
+	rankByTeam := make(map[int64]int, len(ranked))
+	for i := range ranked {
+		rankByTeam[ranked[i].TeamID] = i + 1
+	}
 	for i := range out {
-		out[i].Rank = i + 1
+		out[i].Rank = rankByTeam[out[i].TeamID]
 	}
 	return Result{Teams: out, SubmissionPoints: submissionPoints}
 }
