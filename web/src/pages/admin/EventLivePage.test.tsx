@@ -261,6 +261,26 @@ describe('EventLivePage', () => {
     await waitFor(() => expect(consoleApi.recompute).toHaveBeenCalledWith(7, 1))
   })
 
+  it('hides the recompute button while the event is running', async () => {
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound, runningRound] })
+    vi.mocked(teamsApi.list).mockResolvedValue({ teams: [blueTeam] })
+    vi.mocked(consoleApi.createAdjustment).mockResolvedValue({
+      adjustment: {
+        id: 8, event_id: 7, team_id: 1, round_id: 2, points: -20, reason: '迟到', created_by: 1, created_at: '',
+      },
+      recompute_required: true,
+    })
+    renderPage()
+    await screen.findByRole('option', { name: 'Blue' })
+    fireEvent.change(screen.getByLabelText('队伍'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('分值'), { target: { value: '-20' } })
+    fireEvent.change(screen.getByLabelText('原因'), { target: { value: '迟到' } })
+    fireEvent.click(screen.getByRole('button', { name: '记录加减分' }))
+    expect(await screen.findByText('该回合已结算，需要重算后分数才会更新。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '立即重算' })).not.toBeInTheDocument()
+    expect(screen.getByText('当前回合进行中，暂停后可重算。')).toBeInTheDocument()
+  })
+
   it('clears the recompute notice when a new adjustment starts', async () => {
     vi.mocked(consoleApi.overview).mockResolvedValue(overviewWith('finished'))
     vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound] })

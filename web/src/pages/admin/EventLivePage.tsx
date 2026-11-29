@@ -170,6 +170,7 @@ export function EventLivePage() {
   }
 
   const data = overview.data?.overview
+  const canRecompute = data?.event_status === 'paused' || data?.event_status === 'finished'
   return (
     <section className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -278,9 +279,13 @@ export function EventLivePage() {
           {adjust.data?.recompute_required ? (
             <div className="flex flex-wrap items-center gap-2 text-sm text-amber-300">
               <span>该回合已结算，需要重算后分数才会更新。</span>
-              <Button variant="outline" size="sm" disabled={recompute.isPending} onClick={() => handleRecompute(focusedSeq)}>
-                立即重算
-              </Button>
+              {canRecompute ? (
+                <Button variant="outline" size="sm" disabled={recompute.isPending} onClick={() => handleRecompute(focusedSeq)}>
+                  立即重算
+                </Button>
+              ) : (
+                <span>当前回合进行中，暂停后可重算。</span>
+              )}
             </div>
           ) : null}
           {mutationError(transition.error) ? (
