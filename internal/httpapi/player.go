@@ -271,8 +271,9 @@ type batchSubmissionResult struct {
 }
 
 // submitFlags accepts 1-50 flags per request. One rate-limit token covers the
-// whole batch: per-flag tokens would make any batch larger than the burst
-// impossible to submit.
+// whole request, so a legitimate batch is never rejected by the single-flag
+// budget; a second per-flag bucket inside the loop keeps the sustained rate at
+// ~10 flags/minute while still allowing one 50-flag burst.
 func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 	su, _ := sessionFrom(r.Context())
 	var req struct {
@@ -311,8 +312,14 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 	results := make([]batchSubmissionResult, 0, len(req.Flags))
 	acceptedIDs := make([]int64, 0, len(req.Flags))
 	for _, raw := range req.Flags {
+		if !h.batchFlagLimiter.Allow("batch:"+strconv.FormatInt(team.ID, 10), rate.Every(6*time.Second), 50) {
+			item := batchSubmissionResult{Code: "rate_limited", Message: "提交过于频繁"}
+			results = append(results, item)
+			continue
+		}
 		res, err := h.submissions.Submit(r.Context(), ev, team.ID, raw)
 		item := batchSubmissionResult{}
+		cancelled := false
 		switch {
 		case errors.Is(err, submission.ErrInvalidFormat):
 			item.Code, item.Message = "invalid_format", "Flag 格式不正确"
@@ -325,12 +332,20 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, submission.ErrClosed):
 			item.Code, item.Message = "closed", "当前不在提交窗口"
 		case err != nil:
+			// The submitted flag never reaches the logs: only the event and team.
+			h.log.Error("batch submit flag failed", "event_id", ev.ID, "team_id", team.ID, "error", err)
 			item.Code, item.Message = "internal", "服务器错误"
+			// A cancelled or timed-out request cannot submit the rest of the
+			// batch; stop instead of recording one failure per remaining flag.
+			cancelled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 		default:
 			item.Accepted, item.Points, item.RoundSeq = true, res.Points, res.RoundSeq
 			acceptedIDs = append(acceptedIDs, res.SubmissionID)
 		}
 		results = append(results, item)
+		if cancelled {
+			break
+		}
 	}
 	for _, id := range acceptedIDs {
 		h.publishSubmission(r.Context(), ev.ID, id)
@@ -392,6 +407,10 @@ func (h *Handlers) selfResetGamebox(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 	default:
+		h.auditEvent(r, &su.UserID, ev.ID, "gamebox.reset_requested", map[string]any{
+			"gamebox_id": gameboxID, "self": true,
+			"port_changed": result.PortChanged, "host_port": result.HostPort,
+		})
 		writeJSON(w, http.StatusOK, result)
 	}
 }

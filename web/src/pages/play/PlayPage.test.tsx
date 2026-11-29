@@ -161,7 +161,7 @@ describe('PlayPage', () => {
     expect(await screen.findByText('Flag 不存在')).toBeInTheDocument()
   })
 
-  it('keeps the batch text and labels each line when a result fails', async () => {
+  it('keeps only the rejected lines in the batch text and labels each line', async () => {
     vi.mocked(playerApi.submitBatch).mockResolvedValue({
       results: [
         { accepted: true, points: 50, round_seq: 1 },
@@ -178,7 +178,7 @@ describe('PlayPage', () => {
     const items = await screen.findAllByRole('listitem')
     expect(items[1]).toHaveTextContent('第 2 条（与输入顺序一致）：Flag 不存在')
     expect(screen.getByText('结果按输入顺序排列，第 N 条对应第 N 个 Flag。')).toBeInTheDocument()
-    expect(textarea).toHaveValue('flag{a}\nflag{b}')
+    await waitFor(() => expect(textarea).toHaveValue('flag{b}'))
   })
 
   it('clears the batch text when every result was accepted', async () => {
@@ -202,6 +202,7 @@ describe('PlayPage', () => {
   })
 
   it('offers self reset only when the rules allow it', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(playerApi.event).mockResolvedValue({
       ...event,
       rules: { show_own_flag: true, self_reset: 'cooldown' },
@@ -209,7 +210,43 @@ describe('PlayPage', () => {
     vi.mocked(playerApi.selfReset).mockResolvedValue({ gamebox_id: 9, host_port: 31001, port_changed: false })
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: '重置我的 shop' }))
+    expect(confirm).toHaveBeenCalledWith('确定重置该实例吗？当前回合的 Flag 会失效。')
     await waitFor(() => expect(playerApi.selfReset).toHaveBeenCalledWith(9))
+  })
+
+  it('skips self reset when the confirmation is cancelled', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(playerApi.event).mockResolvedValue({
+      ...event,
+      rules: { show_own_flag: true, self_reset: 'cooldown' },
+    } as never)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '重置我的 shop' }))
+    expect(confirm).toHaveBeenCalledWith('确定重置该实例吗？当前回合的 Flag 会失效。')
+    expect(playerApi.selfReset).not.toHaveBeenCalled()
+  })
+
+  it('shows a not-live notice and hides submissions outside the event window', async () => {
+    vi.mocked(playerApi.event).mockResolvedValue({
+      ...event,
+      status: 'ready',
+      rules: { show_own_flag: true, self_reset: 'cooldown' },
+    } as never)
+    renderPage()
+    expect(await screen.findByText('比赛未开始或已结束，暂不能提交。')).toBeInTheDocument()
+    expect(screen.queryByLabelText('提交 Flag')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('批量提交')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重置我的 shop' })).not.toBeInTheDocument()
+  })
+
+  it('marks a rejected team as rejected instead of pending review', async () => {
+    vi.mocked(playerApi.team).mockResolvedValue({
+      team: { id: 1, name: 'Blue', status: 'rejected', invite_code: 'inv', member_count: 1 },
+    } as never)
+    renderPage()
+    expect(await screen.findByText('队伍已被拒绝，不能提交 Flag。')).toBeInTheDocument()
+    expect(screen.getByText('已拒绝')).toBeInTheDocument()
+    expect(screen.queryByText('待审核')).not.toBeInTheDocument()
   })
 
   it('clears the previous result when a new submit fails', async () => {

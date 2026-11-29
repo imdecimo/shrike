@@ -44,6 +44,7 @@ type Handlers struct {
 	submissions      *submission.Service
 	flags            *flag.Keyring
 	submitLimiter    *keyedLimiter
+	batchFlagLimiter *keyedLimiter
 	selfResetLimiter *keyedLimiter
 
 	loginLimiter *keyedLimiter
@@ -85,15 +86,16 @@ func newHandlers(deps Deps) *Handlers {
 	}
 	return &Handlers{
 		cfg: cfg, log: logger, pool: deps.Pool, q: deps.Queries,
-		preflight:     pf,
-		gameboxes:     deps.Gameboxes,
-		rounds:        deps.Rounds,
-		hub:           deps.Hub,
+		preflight:        pf,
+		gameboxes:        deps.Gameboxes,
+		rounds:           deps.Rounds,
+		hub:              deps.Hub,
 		submissions:      deps.Submissions,
 		flags:            deps.Flags,
 		submitLimiter:    newKeyedLimiter(),
+		batchFlagLimiter: newKeyedLimiter(),
 		selfResetLimiter: newKeyedLimiter(),
-		loginLimiter:  newKeyedLimiter(), dummyHash: dummy,
+		loginLimiter:     newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,
 		loginPerKeyRate:  rate.Limit(loginAttemptsPerMinute / 60.0),

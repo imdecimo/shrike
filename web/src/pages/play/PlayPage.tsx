@@ -38,6 +38,12 @@ const gameboxStatusLabels: Record<string, string> = {
   removed: '已移除',
 }
 
+const teamStatusLabels: Record<string, string> = {
+  pending: '待审核',
+  approved: '已批准',
+  rejected: '已拒绝',
+}
+
 function statusLabel(labels: Record<string, string>, value: string): string {
   return labels[value] ?? value
 }
@@ -59,6 +65,13 @@ export function PlayPage() {
   const team = teamQuery.data?.team ?? null
   const approved = team?.status === 'approved'
   const event = eventQuery.data
+  // Submissions and self-reset only work inside a live event window.
+  const eventLive = event?.status === 'running' || event?.status === 'paused'
+  const canSubmit = approved && eventLive
+  const batchFlags = batchText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
   const gameboxesQuery = useQuery({
     queryKey: ['player-gameboxes'],
     queryFn: playerApi.gameboxes,
@@ -87,21 +100,15 @@ export function PlayPage() {
     },
   })
   const batchSubmit = useMutation({
-    mutationFn: () =>
-      playerApi.submitBatch(
-        batchText
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0),
-      ),
+    mutationFn: (flags: string[]) => playerApi.submitBatch(flags),
     onMutate: () => {
       setBatchResults([])
     },
-    onSuccess: async (data) => {
+    onSuccess: async (data, flags) => {
       setBatchResults(data.results)
-      if (data.results.every((result) => result.accepted)) {
-        setBatchText('')
-      }
+      // Accepted lines leave the textarea; the rejected ones stay so the
+      // player can fix and resubmit them.
+      setBatchText(flags.filter((_, index) => !data.results[index]?.accepted).join('\n'))
       await queryClient.invalidateQueries({ queryKey: ['player-submissions'] })
     },
   })
@@ -111,6 +118,11 @@ export function PlayPage() {
       await queryClient.invalidateQueries({ queryKey: ['player-gameboxes'] })
     },
   })
+
+  const handleSelfReset = (gameboxId: number) => {
+    if (!window.confirm('确定重置该实例吗？当前回合的 Flag 会失效。')) return
+    resetBox.mutate(gameboxId)
+  }
 
   if (me.isLoading || eventQuery.isLoading || teamQuery.isLoading) {
     return <PlayPageShell title="我的比赛"><p className="text-slate-400">加载中…</p></PlayPageShell>
@@ -182,7 +194,13 @@ export function PlayPage() {
     <PlayPageShell
       title={event.name}
       subtitle={`队伍 ${team.name} · 赛事 ${statusLabel(eventStatusLabels, event.status)}${event.end_at ? ` · 截止 ${new Date(event.end_at).toLocaleString('zh-CN')}` : ''}`}
-      actions={<Badge variant={approved ? 'success' : 'warning'}>{approved ? '已批准' : '待审核'}</Badge>}
+      actions={
+        <Badge
+          variant={team.status === 'approved' ? 'success' : team.status === 'rejected' ? 'danger' : 'warning'}
+        >
+          {statusLabel(teamStatusLabels, team.status)}
+        </Badge>
+      }
     >
       {bulletinsQuery.data && bulletinsQuery.data.bulletins.length > 0 ? (
         <Card>
@@ -198,7 +216,16 @@ export function PlayPage() {
         </Card>
       ) : null}
       {!approved ? (
-        <Card><CardContent className="pt-6 text-sm text-amber-300">队伍尚未通过审核，暂时不能提交 Flag。</CardContent></Card>
+        <Card>
+          <CardContent className="pt-6 text-sm text-amber-300">
+            {team.status === 'rejected'
+              ? '队伍已被拒绝，不能提交 Flag。'
+              : '队伍尚未通过审核，暂时不能提交 Flag。'}
+          </CardContent>
+        </Card>
+      ) : null}
+      {approved && !eventLive ? (
+        <Card><CardContent className="pt-6 text-sm text-amber-300">比赛未开始或已结束，暂不能提交。</CardContent></Card>
       ) : null}
 
       {approved ? (
@@ -211,13 +238,13 @@ export function PlayPage() {
                   <span className="font-medium">{box.target_name}</span>
                   <div className="flex items-center gap-2">
                     <Badge variant={box.status === 'running' ? 'success' : 'warning'}>{statusLabel(gameboxStatusLabels, box.status)}</Badge>
-                    {event.rules.self_reset === 'cooldown' ? (
+                    {canSubmit && event.rules.self_reset === 'cooldown' ? (
                       <Button
                         variant="outline"
                         size="xs"
                         aria-label={`重置我的 ${box.target_name}`}
                         disabled={resetBox.isPending}
-                        onClick={() => resetBox.mutate(box.id)}
+                        onClick={() => handleSelfReset(box.id)}
                       >
                         重置
                       </Button>
@@ -242,7 +269,7 @@ export function PlayPage() {
         </Card>
       ) : null}
 
-      {approved ? (
+      {canSubmit ? (
         <Card>
           <CardHeader><CardTitle>提交 Flag</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -276,7 +303,7 @@ export function PlayPage() {
         </Card>
       ) : null}
 
-      {approved ? (
+      {canSubmit ? (
         <Card>
           <CardHeader><CardTitle>批量提交</CardTitle></CardHeader>
           <CardContent className="space-y-2">
@@ -288,8 +315,8 @@ export function PlayPage() {
               placeholder="每行一个 Flag"
             />
             <Button
-              disabled={!batchText.trim() || batchSubmit.isPending}
-              onClick={() => batchSubmit.mutate()}
+              disabled={batchFlags.length === 0 || batchSubmit.isPending}
+              onClick={() => batchSubmit.mutate(batchFlags)}
             >
               批量提交
             </Button>

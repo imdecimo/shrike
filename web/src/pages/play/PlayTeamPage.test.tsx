@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/lib/api'
 import { playerApi } from '@/lib/player'
 import { PlayTeamPage } from './PlayTeamPage'
 
@@ -167,5 +168,30 @@ describe('PlayTeamPage', () => {
     expect(await screen.findByText('mate')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '移除 mate' })).not.toBeInTheDocument()
     expect(screen.queryByText('修改资料')).not.toBeInTheDocument()
+  })
+
+  it('shows the event error with a retry instead of the no-event message', async () => {
+    vi.mocked(playerApi.event).mockRejectedValue(new ApiError(500, 'internal', '服务器错误'))
+    renderPage()
+    expect(await screen.findByText('服务器错误')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('当前没有可参与的赛事。')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '创建队伍' })).not.toBeInTheDocument()
+  })
+
+  it('treats a 404 event as no event', async () => {
+    vi.mocked(playerApi.event).mockRejectedValue(new ApiError(404, 'no_event', '没有赛事'))
+    renderPage()
+    expect(await screen.findByText('当前没有可参与的赛事。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
+  })
+
+  it('shows a team error with a retry instead of the create/join form', async () => {
+    vi.mocked(playerApi.team).mockRejectedValue(new ApiError(500, 'internal', '服务器错误'))
+    renderPage()
+    expect(await screen.findByText('服务器错误')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '创建队伍' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '加入队伍' })).not.toBeInTheDocument()
   })
 })

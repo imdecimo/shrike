@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,6 +76,42 @@ func TestPlayerEventVisibleDuringRegistration(t *testing.T) {
 	}
 	if body.RoundDurationSeconds != 300 {
 		t.Fatalf("round duration = %d", body.RoundDurationSeconds)
+	}
+}
+
+func TestPlayerEventVisibleAfterFinish(t *testing.T) {
+	env := newPlayerAPIEnv(t, "finished")
+	rec := env.get(t, "/api/player/event")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finished status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body playerEventView
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.ID != env.eventID || body.Status != "finished" {
+		t.Fatalf("finished event = %+v", body)
+	}
+
+	// A newer ready event must not shadow the running one the players are in.
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `UPDATE events SET status='running' WHERE id=$1`, env.eventID); err != nil {
+		t.Fatalf("start event: %v", err)
+	}
+	if _, err := env.pool.Exec(ctx,
+		`INSERT INTO events (name,screen_token,status,registration_mode,round_duration_seconds)
+		 VALUES ('next','screen-next','ready','open_approval',300)`); err != nil {
+		t.Fatalf("insert newer event: %v", err)
+	}
+	rec = env.get(t, "/api/player/event")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("running status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.ID != env.eventID || body.Status != "running" {
+		t.Fatalf("running event = %+v, want id %d", body, env.eventID)
 	}
 }
 
@@ -148,21 +186,29 @@ func TestPlayerSubmissionsAreTyped(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
-	var body struct {
-		Submissions []playerSubmissionView `json:"submissions"`
-	}
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(body.Submissions) != 1 {
-		t.Fatalf("submissions = %+v", body.Submissions)
+	entries, ok := body["submissions"].([]any)
+	if !ok || len(entries) != 1 {
+		t.Fatalf("submissions = %+v", body["submissions"])
 	}
-	got := body.Submissions[0]
-	if got.RoundSeq != 1 || got.TargetName != "shop" || got.Points != 50 || got.VictimTeamName != "Blue" {
-		t.Fatalf("submission = %+v", got)
+	row, ok := entries[0].(map[string]any)
+	if !ok {
+		t.Fatalf("submission = %+v", entries[0])
 	}
-	if containsFold(rec.Body.String(), "flag_hash") {
-		t.Fatalf("submissions leaked flag_hash: %s", rec.Body.String())
+	gotKeys := make([]string, 0, len(row))
+	for key := range row {
+		gotKeys = append(gotKeys, key)
+	}
+	sort.Strings(gotKeys)
+	wantKeys := []string{"created_at", "id", "is_valid", "points", "reason", "round_seq", "target_name", "victim_team_name"}
+	if !slices.Equal(gotKeys, wantKeys) {
+		t.Fatalf("submission keys = %v, want %v", gotKeys, wantKeys)
+	}
+	if row["round_seq"] != float64(1) || row["target_name"] != "shop" || row["points"] != float64(50) || row["victim_team_name"] != "Blue" {
+		t.Fatalf("submission = %v", row)
 	}
 }
 
@@ -242,6 +288,51 @@ func TestPlayerBatchSubmit(t *testing.T) {
 	}
 }
 
+func TestPlayerBatchSubmitRejectsBadFlagCounts(t *testing.T) {
+	env := newPlayerEnv(t)
+	for _, count := range []int{0, 51} {
+		flags := make([]string, count)
+		for i := range flags {
+			flags[i] = "flag{x}"
+		}
+		rec := postJSONCSRF(t, env.h, "/api/submissions/batch", env.redTok, env.redCSRF,
+			map[string]any{"flags": flags})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%d flags status = %d: %s", count, rec.Code, rec.Body.String())
+		}
+		if got := errorCode(t, rec); got != "bad_flags" {
+			t.Fatalf("%d flags code = %q: %s", count, got, rec.Body.String())
+		}
+	}
+}
+
+func TestPlayerBatchSubmitReportsClosedPerFlag(t *testing.T) {
+	env := newPlayerEnv(t)
+	if _, err := env.pool.Exec(context.Background(),
+		`UPDATE events SET status='paused' WHERE id=$1`, env.eventID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	rec := postJSONCSRF(t, env.h, "/api/submissions/batch", env.redTok, env.redCSRF,
+		map[string]any{"flags": []string{env.blueFlag, "nope"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Results []batchSubmissionResult `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Results) != 2 {
+		t.Fatalf("results = %+v", body.Results)
+	}
+	for i, result := range body.Results {
+		if result.Accepted || result.Code != "closed" {
+			t.Fatalf("result %d = %+v, want closed", i, result)
+		}
+	}
+}
+
 func TestPlayerSelfResetRespectsRuleAndCooldown(t *testing.T) {
 	env := newPlayerEnv(t)
 	ctx := context.Background()
@@ -249,6 +340,11 @@ func TestPlayerSelfResetRespectsRuleAndCooldown(t *testing.T) {
 	if err := env.pool.QueryRow(ctx,
 		`SELECT g.id FROM gameboxes g JOIN teams t ON t.id=g.team_id WHERE t.name='Red'`).Scan(&gameboxID); err != nil {
 		t.Fatalf("red gamebox: %v", err)
+	}
+	var redUserID int64
+	if err := env.pool.QueryRow(ctx,
+		`SELECT m.user_id FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.name='Red'`).Scan(&redUserID); err != nil {
+		t.Fatalf("red user: %v", err)
 	}
 	path := "/api/me/gameboxes/" + strconv.FormatInt(gameboxID, 10) + "/reset"
 
@@ -264,6 +360,28 @@ func TestPlayerSelfResetRespectsRuleAndCooldown(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("self reset = %d: %s", rec.Code, rec.Body.String())
 	}
+
+	// The reload is a state change: it must leave an actor in the audit trail.
+	var (
+		actorID *int64
+		detail  []byte
+	)
+	if err := env.pool.QueryRow(ctx,
+		`SELECT actor_user_id, detail FROM audit_logs WHERE action='gamebox.reset_requested'`).
+		Scan(&actorID, &detail); err != nil {
+		t.Fatalf("self reset audit row: %v", err)
+	}
+	if actorID == nil || *actorID != redUserID {
+		t.Fatalf("audit actor = %v, want %d", actorID, redUserID)
+	}
+	var detailMap map[string]any
+	if err := json.Unmarshal(detail, &detailMap); err != nil {
+		t.Fatalf("audit detail = %s: %v", detail, err)
+	}
+	if detailMap["self"] != true || detailMap["gamebox_id"] != float64(gameboxID) {
+		t.Fatalf("audit detail = %s", detail)
+	}
+
 	rec = postJSONCSRF(t, env.h, path, env.redTok, env.redCSRF, nil)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("self reset cooldown = %d, want 429", rec.Code)

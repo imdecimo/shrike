@@ -323,7 +323,7 @@ export function EventDetailPage() {
             <p className="text-sm text-slate-400">
               {roleLoading
                 ? '正在确认当前账号权限…'
-                : '只有平台管理员或该赛事的管理员（admin）可以运行预检或变更赛事状态。'}
+                : '只有平台管理员或该赛事的管理员（admin）可以运行预检或变更赛事状态；裁判可在实时运维台暂停/恢复。'}
             </p>
           )}
           {actionError ? <p className="text-sm text-red-400">{actionError}</p> : null}

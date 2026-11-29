@@ -21,6 +21,10 @@ function errorText(error: unknown): string {
   return '操作失败，请稍后重试。'
 }
 
+function isNoEvent(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
 export function PlayTeamPage() {
   const me = useRequireLogin()
   const queryClient = useQueryClient()
@@ -71,8 +75,44 @@ export function PlayTeamPage() {
   if (me.isLoading || eventQuery.isLoading || teamQuery.isLoading) {
     return <PlayPageShell title="我的队伍"><p className="text-slate-400">加载中…</p></PlayPageShell>
   }
+  if (eventQuery.isError && !isNoEvent(eventQuery.error)) {
+    return (
+      <PlayPageShell title="我的队伍">
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-red-400">{errorText(eventQuery.error)}</p>
+            <Button
+              variant="outline"
+              disabled={eventQuery.isFetching}
+              onClick={() => void eventQuery.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      </PlayPageShell>
+    )
+  }
   if (!eventQuery.data) {
     return <PlayPageShell title="我的队伍"><p className="text-slate-400">当前没有可参与的赛事。</p></PlayPageShell>
+  }
+  if (teamQuery.isError) {
+    return (
+      <PlayPageShell title="我的队伍">
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-red-400">{errorText(teamQuery.error)}</p>
+            <Button
+              variant="outline"
+              disabled={teamQuery.isFetching}
+              onClick={() => void teamQuery.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      </PlayPageShell>
+    )
   }
 
   const event = eventQuery.data

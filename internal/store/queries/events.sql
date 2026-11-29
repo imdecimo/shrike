@@ -53,6 +53,9 @@ SELECT * FROM events WHERE screen_token=$1;
 
 -- name: GetPlayerEvent :one
 SELECT * FROM events
-WHERE status IN ('registration','ready','running','paused')
-ORDER BY created_at DESC
+WHERE status IN ('registration','ready','running','paused','finished')
+ORDER BY CASE status
+    WHEN 'running' THEN 0 WHEN 'paused' THEN 1
+    WHEN 'registration' THEN 2 WHEN 'ready' THEN 3 ELSE 4 END,
+  created_at DESC
 LIMIT 1;

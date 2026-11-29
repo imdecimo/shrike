@@ -17,15 +17,24 @@ const checkTone: Record<string, string> = {
   error: 'ring-2 ring-red-600',
 }
 
+const checkLabels: Record<string, string> = {
+  ok: '正常',
+  mumble: '抖动',
+  down: '宕机',
+  error: '错误',
+}
+
 export function InstanceMatrix({
   boxes,
   checks,
+  emptyMessage = '还没有实例。',
   canReset,
   pendingId,
   onReset,
 }: {
   boxes: GameboxView[]
   checks: Record<number, CheckState>
+  emptyMessage?: string | null
   canReset: boolean
   pendingId: number | null
   onReset: (id: number) => void
@@ -53,11 +62,13 @@ export function InstanceMatrix({
                 return <span key={targetID} className="h-14 rounded bg-slate-800/40" />
               }
               const check = checks[item.id]
+              const checkLabel = check ? checkLabels[check.status] ?? check.status : '未检查'
               return (
                 <div key={targetID} className="space-y-1 rounded border border-white/10 p-1">
                   <span
                     data-testid={`cell-${teamID}-${targetID}`}
-                    title={`${teamName} / ${item.target_name}: ${item.status}${check ? ` / ${check.status}` : ''}`}
+                    aria-label={`${teamName} / ${item.target_name}: ${item.status} / ${checkLabel}`}
+                    title={`${teamName} / ${item.target_name}: ${item.status} / ${checkLabel}`}
                     className={`block h-6 rounded ${tone[item.status] ?? 'bg-slate-700'} ${check ? checkTone[check.status] ?? '' : ''}`}
                   />
                   {canReset ? (
@@ -77,7 +88,7 @@ export function InstanceMatrix({
           </div>
         ))}
       </div>
-      {boxes.length === 0 ? <p className="text-sm text-slate-500">还没有实例。</p> : null}
+      {boxes.length === 0 && emptyMessage ? <p className="text-sm text-slate-500">{emptyMessage}</p> : null}
     </div>
   )
 }

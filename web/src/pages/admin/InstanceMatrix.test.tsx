@@ -25,9 +25,51 @@ describe('InstanceMatrix', () => {
         onReset={onReset}
       />,
     )
-    expect(screen.getByTestId('cell-1-10').getAttribute('title')).toContain('ok')
+    const cell = screen.getByTestId('cell-1-10')
+    expect(cell.getAttribute('title')).toContain('正常')
+    expect(cell.getAttribute('aria-label')).toContain('Blue')
+    expect(cell.getAttribute('aria-label')).toContain('shop')
+    expect(cell.getAttribute('aria-label')).toContain('正常')
     fireEvent.click(screen.getByRole('button', { name: '重置 Blue shop' }))
     expect(onReset).toHaveBeenCalledWith(9)
+  })
+
+  it('labels a failing check in Chinese and marks unchecked cells', () => {
+    render(
+      <InstanceMatrix
+        boxes={[box({ id: 9 }), box({ id: 10, team_id: 2, team_name: 'Red' })]}
+        checks={{ 9: { gamebox_id: 9, status: 'down', checked_at: '' } }}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    expect(screen.getByTestId('cell-1-10').getAttribute('title')).toContain('宕机')
+    expect(screen.getByTestId('cell-2-10').getAttribute('aria-label')).toContain('未检查')
+  })
+
+  it('suppresses the empty state when the caller has a fetch failure', () => {
+    const { rerender } = render(
+      <InstanceMatrix
+        boxes={[]}
+        checks={{}}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    expect(screen.getByText('还没有实例。')).toBeInTheDocument()
+    rerender(
+      <InstanceMatrix
+        boxes={[]}
+        checks={{}}
+        emptyMessage={null}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    expect(screen.queryByText('还没有实例。')).not.toBeInTheDocument()
   })
 
   it('hides reset when canReset is false', () => {

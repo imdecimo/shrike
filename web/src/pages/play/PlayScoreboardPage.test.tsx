@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api'
@@ -12,7 +13,14 @@ vi.mock('@/lib/auth', () => ({
     data: { user: { id: 1, username: 'player', role: 'user' }, csrf_token: '' },
   }),
 }))
-vi.mock('@/lib/player', () => ({ playerApi: { event: vi.fn() } }))
+vi.mock('@/lib/player', () => ({ playerApi: { event: vi.fn(), team: vi.fn() } }))
+
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
+  useNavigate: () => () => {},
+}))
 
 class FakeSocket {
   static instances: FakeSocket[] = []
@@ -48,6 +56,9 @@ describe('PlayScoreboardPage', () => {
       id: 7, name: 'Demo', status: 'running', round_duration_seconds: 300,
       rules: {}, flag_format: 'flag', description: '',
       registration_mode: 'closed', start_at: null, end_at: null,
+    } as never)
+    vi.mocked(playerApi.team).mockResolvedValue({
+      team: { id: 1, name: 'Blue', status: 'approved', invite_code: 'inv', member_count: 1 },
     } as never)
   })
 
@@ -87,5 +98,14 @@ describe('PlayScoreboardPage', () => {
     expect(await screen.findByText('服务器错误')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
     expect(screen.queryByText('当前没有可参与的赛事。')).not.toBeInTheDocument()
+  })
+
+  it('asks team-less users to join a team before subscribing', async () => {
+    vi.mocked(playerApi.team).mockResolvedValue({ team: null })
+    renderPage()
+    expect(await screen.findByText('加入队伍后才能订阅实时榜单。')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '前往我的队伍' })).toHaveAttribute('href', '/play/team')
+    expect(screen.queryByText('加载中…')).not.toBeInTheDocument()
+    expect(FakeSocket.instances).toHaveLength(0)
   })
 })

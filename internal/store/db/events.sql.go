@@ -216,8 +216,11 @@ func (q *Queries) GetEventStatusForShare(ctx context.Context, id int64) (string,
 
 const getPlayerEvent = `-- name: GetPlayerEvent :one
 SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events
-WHERE status IN ('registration','ready','running','paused')
-ORDER BY created_at DESC
+WHERE status IN ('registration','ready','running','paused','finished')
+ORDER BY CASE status
+    WHEN 'running' THEN 0 WHEN 'paused' THEN 1
+    WHEN 'registration' THEN 2 WHEN 'ready' THEN 3 ELSE 4 END,
+  created_at DESC
 LIMIT 1
 `
 

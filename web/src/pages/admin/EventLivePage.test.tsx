@@ -38,7 +38,7 @@ vi.mock('@/lib/console', () => ({
     deleteBulletin: vi.fn(),
   },
 }))
-vi.mock('@/lib/events', () => ({ eventsApi: { transition: vi.fn() } }))
+vi.mock('@/lib/events', () => ({ eventsApi: { transition: vi.fn(), get: vi.fn() } }))
 vi.mock('@/lib/teams', () => ({ teamsApi: { list: vi.fn() } }))
 vi.mock('@/lib/realtime', () => ({
   wsURL: (id: number, topics: string[]) => {
@@ -109,6 +109,7 @@ describe('EventLivePage', () => {
     vi.mocked(consoleApi.adjustments).mockResolvedValue({ adjustments: [] })
     vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [] })
     vi.mocked(teamsApi.list).mockResolvedValue({ teams: [] })
+    vi.mocked(eventsApi.get).mockResolvedValue({ id: 7, status: 'running' } as Event)
   })
 
   it('renders overview counts and the live round', async () => {
@@ -389,6 +390,60 @@ describe('EventLivePage', () => {
     expect(screen.queryByRole('button', { name: '发布' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
+  })
+
+  it('shows the overview failure with a retry and keeps the matrix and rounds', async () => {
+    vi.mocked(consoleApi.overview).mockRejectedValue(new Error('总览加载失败'))
+    vi.mocked(eventsApi.get).mockResolvedValue({ id: 7, status: 'finished' } as Event)
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound] })
+    renderPage()
+    expect(await screen.findByText('总览加载失败')).toBeInTheDocument()
+    expect(screen.getByText('实例矩阵')).toBeInTheDocument()
+    // The round panel drives its state from the event fallback, not overview.
+    expect(await screen.findByRole('button', { name: /重算/ })).toBeInTheDocument()
+    const callsBefore = vi.mocked(consoleApi.overview).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() =>
+      expect(vi.mocked(consoleApi.overview).mock.calls.length).toBeGreaterThan(callsBefore),
+    )
+  })
+
+  it('shows a gamebox fetch failure instead of claiming there are no instances', async () => {
+    vi.mocked(consoleApi.gameboxes).mockRejectedValue(new Error('实例加载失败'))
+    renderPage()
+    expect(await screen.findByText('实例加载失败')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('还没有实例。')).not.toBeInTheDocument()
+  })
+
+  it('merges websocket-only gameboxes into the matrix', async () => {
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [blueBox], counts: {} })
+    renderPage()
+    expect(await screen.findByTestId('cell-1-10')).toBeInTheDocument()
+    await waitFor(() => expect(realtime.handler).not.toBeNull())
+    act(() => {
+      realtime.handler!({
+        type: 'snapshot', topic: 'gameboxes', seq: 1, at: '',
+        data: {
+          gameboxes: [
+            {
+              id: 9, team_id: 1, team_name: 'Blue', target_id: 10,
+              target_name: 'shop', status: 'stopped',
+            },
+            {
+              id: 11, team_id: 2, team_name: 'Red', target_id: 10,
+              target_name: 'shop', status: 'running',
+            },
+          ],
+          checks: [{ gamebox_id: 11, status: 'down', checked_at: '' }],
+        },
+      })
+    })
+    const liveCell = await screen.findByTestId('cell-1-10')
+    expect(liveCell.getAttribute('aria-label')).toContain('stopped')
+    const wsOnlyCell = await screen.findByTestId('cell-2-10')
+    expect(wsOnlyCell.getAttribute('aria-label')).toContain('Red')
+    expect(wsOnlyCell.getAttribute('aria-label')).toContain('宕机')
   })
 
   it('refetches rounds when the live round changes over the socket', async () => {

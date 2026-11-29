@@ -9,7 +9,7 @@ import { eventsApi } from '@/lib/events'
 import { useEventRole } from '@/lib/eventRole'
 import { connectRealtime, wsURL } from '@/lib/realtime'
 import { teamsApi } from '@/lib/teams'
-import type { EventAction, EventStatus, RealtimeTopic } from '@/lib/types'
+import type { EventAction, EventStatus, GameboxView, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
 import { BulletinPanel } from './BulletinPanel'
@@ -55,6 +55,14 @@ export function EventLivePage() {
   })
 
   const queryClient = useQueryClient()
+  // Fallback for the header and round operations when the overview poll fails:
+  // the matrix and rounds stay usable without it.
+  const eventQuery = useQuery({
+    queryKey: ['event', id],
+    queryFn: () => eventsApi.get(id),
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    retry: false,
+  })
   const boxesQuery = useQuery({
     queryKey: ['console-gameboxes', id],
     queryFn: () => consoleApi.gameboxes(id),
@@ -199,7 +207,31 @@ export function EventLivePage() {
   }
 
   const data = overview.data?.overview
-  const canRecompute = data?.event_status === 'paused' || data?.event_status === 'finished'
+  const eventStatus = data?.event_status ?? eventQuery.data?.status
+  const canRecompute = eventStatus === 'paused' || eventStatus === 'finished'
+  // The matrix is the union of the HTTP snapshot and the live socket: a box
+  // known only from the socket still gets a cell instead of vanishing.
+  const httpBoxes = boxesQuery.data?.gameboxes ?? []
+  const matrixBoxes: GameboxView[] = [
+    ...httpBoxes.map((box) => {
+      const live = state.gameboxes[box.id]
+      return live ? { ...box, status: live.status } : box
+    }),
+    ...Object.values(state.gameboxes)
+      .filter((live) => !httpBoxes.some((box) => box.id === live.id))
+      .map((live) => ({
+        id: live.id,
+        event_id: id,
+        team_id: live.team_id,
+        team_name: live.team_name,
+        target_id: live.target_id,
+        target_name: live.target_name,
+        internal_port: 0,
+        status: live.status,
+        created_at: '',
+        updated_at: '',
+      })),
+  ]
   return (
     <section className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -207,7 +239,7 @@ export function EventLivePage() {
           <h1 className="text-2xl font-semibold">实时运维台</h1>
           <p className="mt-1 text-sm text-slate-400">
             赛事 #{id}
-            {data ? ` · ${eventStatusLabel(data.event_status)}` : ''}
+            {eventStatus ? ` · ${eventStatusLabel(eventStatus)}` : ''}
             {role.role === 'referee' ? ' · 裁判' : canAdmin ? ' · 管理员' : ''}
           </p>
         </div>
@@ -215,6 +247,22 @@ export function EventLivePage() {
           <Badge variant="warning">{role.role === 'referee' ? '裁判' : '管理员'}</Badge>
         ) : null}
       </header>
+
+      {overview.isError ? (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
+            <p className="text-sm text-red-400">{mutationError(overview.error)}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={overview.isFetching}
+              onClick={() => void overview.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card><CardHeader><CardTitle className="text-sm text-slate-400">靶机运行</CardTitle></CardHeader>
@@ -250,12 +298,23 @@ export function EventLivePage() {
           ) : null}
         </CardHeader>
         <CardContent>
+          {boxesQuery.isError ? (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-red-400">{mutationError(boxesQuery.error)}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={boxesQuery.isFetching}
+                onClick={() => void boxesQuery.refetch()}
+              >
+                重试
+              </Button>
+            </div>
+          ) : null}
           <InstanceMatrix
-            boxes={(boxesQuery.data?.gameboxes ?? []).map((box) => {
-              const live = state.gameboxes[box.id]
-              return live ? { ...box, status: live.status } : box
-            })}
+            boxes={matrixBoxes}
             checks={state.checks}
+            emptyMessage={boxesQuery.isError ? null : '还没有实例。'}
             canReset={canOperate}
             pendingId={reset.isPending ? reset.variables ?? null : null}
             onReset={handleReset}
@@ -284,10 +343,10 @@ export function EventLivePage() {
         </Card>
       </div>
 
-      {data ? (
+      {eventStatus ? (
         <div className="space-y-2">
           <RoundOpsPanel
-            eventStatus={data.event_status}
+            eventStatus={eventStatus}
             rounds={roundsQuery.data?.rounds ?? []}
             teams={teamsQuery.data?.teams ?? []}
             adjustments={adjustmentsQuery.data?.adjustments ?? []}

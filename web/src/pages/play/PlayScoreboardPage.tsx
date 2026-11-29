@@ -1,6 +1,7 @@
 import { useEffect, useReducer } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ApiError } from '@/lib/api'
 import { playerApi } from '@/lib/player'
@@ -26,19 +27,23 @@ export function PlayScoreboardPage() {
   const me = useRequireLogin()
   const [state, dispatch] = useReducer(applyMessage, initialScreenState)
   const eventQuery = useQuery({ queryKey: ['player-event'], queryFn: playerApi.event, retry: false })
+  const teamQuery = useQuery({ queryKey: ['player-team'], queryFn: playerApi.team, retry: false })
   const event = eventQuery.data
   const eventId = event?.id
+  const team = teamQuery.data?.team ?? null
 
   useEffect(() => {
-    if (eventId === undefined) return
+    // Team-less users have no subscription to open: the socket would just
+    // stream a board they cannot join.
+    if (eventId === undefined || !team) return
     const client = connectRealtime({
       url: wsURL(eventId, playerTopics),
       onMessage: (msg) => dispatch(msg),
     })
     return () => client.close()
-  }, [eventId])
+  }, [eventId, team])
 
-  if (me.isLoading || eventQuery.isLoading) {
+  if (me.isLoading || eventQuery.isLoading || teamQuery.isLoading) {
     return <PlayPageShell title="实时榜单"><p className="text-slate-400">加载中…</p></PlayPageShell>
   }
   if (eventQuery.isError && !isNoEvent(eventQuery.error)) {
@@ -61,6 +66,20 @@ export function PlayScoreboardPage() {
   }
   if (!event) {
     return <PlayPageShell title="实时榜单"><p className="text-slate-400">当前没有可参与的赛事。</p></PlayPageShell>
+  }
+  if (!team) {
+    return (
+      <PlayPageShell title="实时榜单" subtitle={event.name}>
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-slate-300">加入队伍后才能订阅实时榜单。</p>
+            <Link to="/play/team" className={buttonVariants()}>
+              前往我的队伍
+            </Link>
+          </CardContent>
+        </Card>
+      </PlayPageShell>
+    )
   }
 
   return (
