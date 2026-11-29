@@ -1,6 +1,6 @@
 # Shrike
 
-现代化 AWD CTF 赛事平台（开发中，当前为 M2 靶机编排：在 M1 的赛事配置闭环之上打通容器生命周期）。
+现代化 AWD CTF 赛事平台（开发中，当前为 M4：大屏、选手端与管理端实时运维台）。
 
 ## 环境要求
 
@@ -44,7 +44,7 @@ M1 打通了赛事从创建到 `ready` 的后端闭环，以及配套的管理�
 
 - 赛事生命周期：`draft → preflight → ready → running → …` 状态机；`transition` 的未知动作返回 400 `invalid_action`，当前状态不允许的已知动作返回 409 `invalid_transition`；仅 `draft` 状态可修改赛事设置与靶机，否则返回 409 `event_not_editable`。
 - 预检：`POST /events/{id}/preflight` 在鉴权与赛事存在性检查通过后始终返回 200 与 `{"ok":bool,"checks":[...]}`，逐项检查 `public_host`、启用的靶机及其配置、已批准队伍，不改变赛事状态；启用的靶机若 `flag_delivery=none`，会额外给出 `warning:true` 的提示项（不影响 `ok`）。推进状态时，`POST /events/{id}/transition` 的 `preflight` 与 `ready` 动作会重新预检，未通过返回 400 `preflight_failed` 并附 `checks`，赛事状态保持不变。
-- 赛事 staff：`admin`（可管理该赛事）与 `referee`（只读，可查看赛事、靶机、队伍与 Staff 列表，任何写请求返回 403）；平台管理员始终可管理。新建/删除赛事与增删 Staff 仅限平台管理员。赛事级接口先鉴权、再判断赛事是否存在。
+- 赛事 staff：`admin`（可管理该赛事）与 `referee`（运维/裁判：可查看赛事、靶机、队伍与 Staff，并暂停/恢复赛事、重置实例、增减分与重算回合；不能结束赛事、对账/拉起实例或写公告）；平台管理员始终可管理。新建/删除赛事与增删 Staff 仅限平台管理员。赛事级接口先鉴权、再判断赛事是否存在。
 - 队伍：创建、邀请码加入、成员管理；组织者仅在 `registration` 阶段可审批/驳回待审核队伍，否则返回 409 `registration_not_open`；同一用户在赛事内只能属于一支队伍。
 - CSV 导入：整批事务导入，成功后一次性返回账号凭据。
 - 靶机：镜像、端口、环境变量、资源限制、Flag 交付方式；Checker 支持 `script`（相对 `CHECKER_DIR` 的脚本，校验路径穿越、符号链接与可执行位）与 `builtin_http`（配置校验）。
@@ -175,7 +175,7 @@ curl -s -X POST "$BASE/api/admin/events/1/gameboxes/reconcile" \
 
 ### M2 边界
 
-M2 尚无回合、Flag 轮换、提交校验、计分与实时榜单；`gameboxes.current_flag_*` 字段留给 M3。管理端尚未提供实例矩阵 UI，当前通过 API 操作。
+M2 尚无回合、Flag 轮换、提交校验、计分与实时榜单；`gameboxes.current_flag_*` 字段留给 M3。M2 只提供实例操作 API，实例矩阵 UI 已由 M4 运维台补齐（见下文“M4 选手端与运维台”）。
 
 ### Docker 集成测试
 
@@ -235,7 +235,7 @@ GET  /api/events/{id}/scores/history
 - 提交需登录且属于已批准队伍；同一队伍同一回合对同一实例只能成功一次（唯一索引兜底）。
 - 默认每队 10 次/分钟提交限流；格式错误也计入限流。
 - Flag 明文不写日志；提交日志只记录哈希/结果。
-- 反作弊异常告警、导出、压测属于 M5；实时临时榜/WebSocket/大屏/UI 属于 M4。
+- 反作弊异常告警、导出、压测属于 M5；实时临时榜、WebSocket、大屏、选手端与管理端实时运维台已在 M4 实现。
 
 ### 已知边界
 
@@ -270,7 +270,7 @@ GET  /api/events/{id}/scores/history
 
 - **平台管理员**：创建/删除赛事、管理 Staff，并拥有全部赛事的管理权限。
 - **赛事 admin**（Staff 角色 `admin`）：管理该赛事的设置、靶机、队伍、CSV 导入、预检与生命周期；不能创建或删除赛事，也不能增删 Staff。
-- **赛事 referee**（Staff 角色 `referee`）：可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页显示只读提示并隐藏写操作（包括运行预检）。按规范允许 referee 重置实例（POST /api/admin/gameboxes/{id}/reset）；其他写操作直接调用 API 返回 403。
+- **赛事 referee**（Staff 角色 `referee`）：运维/裁判角色。可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页的配置编辑仍为只读，运维操作集中在 `/admin/events/:id/live`：暂停/恢复赛事、重置实例、加减分、重算回合、查看公告。结束赛事、对账/拉起实例与公告写仅限 `admin`/`platform_admin`。
 - 非 Staff 访问详情显示“无权访问”；赛事不存在时显示“赛事不存在”。赛事列表按后端返回，非平台管理员只看到自己作为 Staff 参与的赛事。
 
 ### CSV 导入与凭据
@@ -279,7 +279,7 @@ GET  /api/events/{id}/scores/history
 
 ### UI 边界（M1）
 
-当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 尚未接入（M2 后端已提供 API）；回合、比分与 Flag 下发的后端接口已由 M3 提供（见上文“M3 回合、Flag 与计分”）；M4 提供大屏页面与实时 API，选手端 UI 与管理端实时控制台归 Plan 4B。
+当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 由 M4 运维台提供（M2 后端 API 之上）；回合、比分与 Flag 下发的后端接口已由 M3 提供（见上文“M3 回合、Flag 与计分”）；M4 提供大屏、实时 API、选手端与管理端实时运维台（Plan 4A/4B）。
 
 ## M4 实时与大屏（Plan 4A）
 
@@ -315,7 +315,59 @@ M4 在 M3 的回合与计分之上加入实时事件流和大屏：每个赛事�
 ### 运行边界（Plan 4A）
 
 - 单实例内存 hub（无 Redis）；多实例部署不在 v1 范围。
-- 选手端完整 UI 与管理端实时运维台在 Plan 4B；反作弊、导出、压测与演练验收在 Plan 5。
+- 选手端与运维台已在 Plan 4B 完成（见下节）；反作弊、导出、压测与演练验收在 Plan 5。
+
+## M4 选手端与运维台（Plan 4B）
+
+Plan 4B 在 4A 的实时 hub 之上补齐浏览器端闭环：选手不再需要命令行，可自助建队、查看靶机与自己的 Flag、提交 Flag 并看实时榜单；Staff 在运维台里完成比赛期间的监控与操作。
+
+### 选手端
+
+- `/play`：我的靶机（端口、己方 Flag、状态）、单个/批量提交 Flag、自助重置、最近提交与本场公告；未入队时引导到队伍页。
+- `/play/team`：报名期建队/凭邀请码入队，队长可查看成员、移除成员、修改队名与归属；报名关闭后隐藏建队/入队入口。
+- `/play/scoreboard`：实时排行榜、回合时钟与公告，数据经 WebSocket 推送。
+- 选手只读取“可参与赛事”：`registration`/`ready`/`running`/`paused` 中最新一场（`GET /api/player/event`）；因此报名期即可建队/入队。非平台管理员的首页重定向到 `/play`。
+
+### 提交与自助重置
+
+- 批量提交 `POST /api/submissions/batch`：一次 1–50 条，返回逐条结果（成功带分数与回合，失败带 `code`/`message`），整批只消耗一个限流令牌；单条 `POST /api/submissions` 与批量共享每队 10 次/分钟的限流。
+- 自助重置 `POST /api/me/gameboxes/:id/reset`：仅当赛事规则 `self_reset=cooldown` 时可用，同一实例 60 秒冷却；只能重置本队实例（他队实例一律 404），实例正忙或赛事状态不允许时返回 409。
+- 选手端不提供对账/拉起等编排操作，也不显示他队 Flag；`GET /api/me/submissions` 返回类型化的提交记录（回合、靶机、受害队伍、是否有效、原因、分数）。
+
+### 运维台
+
+- `/admin/events/:id/live`：该赛事 Staff 专用（平台管理员、`admin`、`referee`）。赛事详情页顶部提供“进入实时运维台”入口。
+- 页面包含总览卡片（靶机/检查/提交计数）、实例矩阵（实时状态、检查结论、重置按钮）、回合时钟、实时排名、回合操作（暂停/恢复/结束、重算、加减分与回显）、公告面板与攻击动态。
+- 操作后自动刷新相关查询：重置/对账/拉起刷新实例矩阵与总览；暂停/恢复/重算/加减分刷新回合、调整记录与总览；回合切换时也通过 WebSocket 触发刷新。
+- 对已结算回合加减分会提示“需要重算”，赛事处于 `paused`/`finished` 时可直接触发重算；重算从最早已结算回合起级联。
+
+#### 权限矩阵
+
+| 操作 | referee | admin / platform_admin |
+|---|---|---|
+| 查看总览、实例矩阵、回合、公告、攻击动态 | ✓ | ✓ |
+| 暂停 / 恢复 | ✓ | ✓ |
+| 重置实例 | ✓ | ✓ |
+| 加减分 | ✓ | ✓ |
+| 重算（赛事需暂停或结束） | ✓ | ✓ |
+| 结束赛事 | — | ✓ |
+| 对账 / 拉起缺失实例 | — | ✓ |
+| 公告草稿 / 发布 / 修改 / 删除 | — | ✓ |
+| 修改赛事设置/靶机、队伍审批、CSV 导入 | — | ✓ |
+| 新建/删除赛事、增删 Staff | — | 仅 platform_admin |
+
+UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起或公告写接口，后端返回 403；`POST /admin/events/:id/transition` 对 referee 只放行 `pause`/`resume`。
+
+### 实时主题
+
+- 选手端只用 `scoreboard,round,bulletins`；运维台订阅全部五个主题（`scoreboard,gameboxes,submissions,bulletins,round`）。后端会把非 Staff 连接中的 `gameboxes` 主题移除，只订阅它则返回 403。
+- 新增/变更的只读端点：`GET /api/player/event`、`GET /api/player/team`、`GET /api/admin/events/:id/rounds/:seq/adjustments`。
+
+### 边界（Plan 4B）
+
+- 审计查看与导出、备份、压测在 Plan 5。
+- 选手端自助重置只在赛事开启 `self_reset=cooldown` 时出现，其余重置仍由裁判在运维台操作；结束赛事、对账/拉起与公告写仍只属于 `admin`/`platform_admin`。
+- 单实例内存 hub，多实例部署不在 v1 范围。
 
 ## 检查
 
