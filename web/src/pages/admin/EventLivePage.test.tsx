@@ -7,6 +7,8 @@ import { EventLivePage } from './EventLivePage'
 
 const realtime = vi.hoisted(() => ({
   handler: null as ((msg: RealtimeMessage) => void) | null,
+  connects: 0,
+  wsArg: null as { id: number; topics: string[] } | null,
 }))
 const auth = vi.hoisted(() => ({ role: 'admin' as 'admin' | 'referee' | 'none' }))
 
@@ -35,8 +37,12 @@ vi.mock('@/lib/console', () => ({
   },
 }))
 vi.mock('@/lib/realtime', () => ({
-  wsURL: () => '/api/ws?event_id=7&topics=all',
+  wsURL: (id: number, topics: string[]) => {
+    realtime.wsArg = { id, topics }
+    return '/api/ws?event_id=7&topics=all'
+  },
   connectRealtime: ({ onMessage }: { onMessage: (msg: RealtimeMessage) => void }) => {
+    realtime.connects += 1
     realtime.handler = onMessage
     return { close: () => {} }
   },
@@ -55,6 +61,9 @@ describe('EventLivePage', () => {
   beforeEach(() => {
     auth.role = 'admin'
     realtime.handler = null
+    realtime.connects = 0
+    realtime.wsArg = null
+    vi.clearAllMocks()
     vi.mocked(consoleApi.overview).mockResolvedValue({
       overview: {
         event_id: 7, event_status: 'running',
@@ -73,6 +82,7 @@ describe('EventLivePage', () => {
   it('renders overview counts and the live round', async () => {
     renderPage()
     expect(await screen.findByText('5 / 6')).toBeInTheDocument()
+    expect(screen.getByText(/· 进行中/)).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument()
     await waitFor(() => expect(realtime.handler).not.toBeNull())
@@ -96,6 +106,23 @@ describe('EventLivePage', () => {
 
     auth.role = 'referee'
     renderPage()
-    expect(await screen.findByText(/只读（referee）/)).toBeInTheDocument()
+    expect(await screen.findByText(/只读（裁判）/)).toBeInTheDocument()
+  })
+
+  it('leaves overview polling and the socket closed for non-staff', async () => {
+    auth.role = 'none'
+    renderPage()
+    expect(await screen.findByText('无权访问')).toBeInTheDocument()
+    expect(consoleApi.overview).not.toHaveBeenCalled()
+    expect(realtime.connects).toBe(0)
+  })
+
+  it('subscribes the console socket to every staff topic', async () => {
+    renderPage()
+    await waitFor(() => expect(realtime.wsArg).not.toBeNull())
+    expect(realtime.wsArg!.id).toBe(7)
+    expect(realtime.wsArg!.topics).toEqual(
+      expect.arrayContaining(['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']),
+    )
   })
 })

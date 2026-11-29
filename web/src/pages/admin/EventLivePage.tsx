@@ -6,11 +6,26 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { consoleApi } from '@/lib/console'
 import { useEventRole } from '@/lib/eventRole'
 import { connectRealtime, wsURL } from '@/lib/realtime'
-import type { RealtimeTopic } from '@/lib/types'
+import type { EventStatus, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
 
 const staffTopics: RealtimeTopic[] = ['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']
+
+const eventStatusLabels: Record<EventStatus, string> = {
+  draft: '草稿',
+  preflight: '预检中',
+  registration: '报名中',
+  ready: '就绪',
+  running: '进行中',
+  paused: '已暂停',
+  finished: '已结束',
+  archived: '已归档',
+}
+
+function eventStatusLabel(status: EventStatus): string {
+  return eventStatusLabels[status] ?? status
+}
 
 export function EventLivePage() {
   const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
@@ -22,19 +37,19 @@ export function EventLivePage() {
   const overview = useQuery({
     queryKey: ['console-overview', id],
     queryFn: () => consoleApi.overview(id),
-    enabled: id > 0,
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
     refetchInterval: 5000,
     retry: false,
   })
 
   useEffect(() => {
-    if (id <= 0) return
+    if (id <= 0 || role.isLoading || role.role === 'none') return
     const client = connectRealtime({
       url: wsURL(id, staffTopics),
       onMessage: (msg) => dispatch(msg),
     })
     return () => client.close()
-  }, [id])
+  }, [id, role.isLoading, role.role])
 
   if (role.isLoading) {
     return <p className="text-slate-400">正在确认权限…</p>
@@ -56,8 +71,8 @@ export function EventLivePage() {
           <h1 className="text-2xl font-semibold">实时运维台</h1>
           <p className="mt-1 text-sm text-slate-400">
             赛事 #{id}
-            {data ? ` · ${data.event_status}` : ''}
-            {!canWrite ? ' · 只读（referee）' : ''}
+            {data ? ` · ${eventStatusLabel(data.event_status)}` : ''}
+            {!canWrite ? ' · 只读（裁判）' : ''}
           </p>
         </div>
         {!canWrite ? <Badge variant="warning">只读</Badge> : null}
