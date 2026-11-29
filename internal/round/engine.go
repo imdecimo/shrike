@@ -1,0 +1,246 @@
+package round
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/decimo/shrike/internal/checker"
+	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/flag"
+	"github.com/decimo/shrike/internal/gamebox"
+	"github.com/decimo/shrike/internal/store/db"
+)
+
+type Config struct {
+	Pool                      *pgxpool.Pool
+	Logger                    *slog.Logger
+	Gameboxes                 *gamebox.Service
+	Keyring                   *flag.Keyring
+	CheckerDir                string
+	PublicHost                string
+	CheckTimeout              time.Duration
+	SettleTimeout             time.Duration
+	CheckGlobalConcurrency    int
+	CheckPerTargetConcurrency int
+}
+
+type Engine struct {
+	pool          *pgxpool.Pool
+	q             *db.Queries
+	log           *slog.Logger
+	gameboxes     *gamebox.Service
+	keyring       *flag.Keyring
+	checkerDir    string
+	publicHost    string
+	checkTimeout  time.Duration
+	settleTimeout time.Duration
+	limiter       *checker.Limiter
+}
+
+func New(cfg Config) *Engine {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if cfg.CheckTimeout <= 0 {
+		cfg.CheckTimeout = 10 * time.Second
+	}
+	if cfg.SettleTimeout <= 0 {
+		cfg.SettleTimeout = 60 * time.Second
+	}
+	return &Engine{
+		pool: cfg.Pool, q: db.New(cfg.Pool), log: cfg.Logger,
+		gameboxes: cfg.Gameboxes, keyring: cfg.Keyring,
+		checkerDir: cfg.CheckerDir, publicHost: cfg.PublicHost,
+		checkTimeout: cfg.CheckTimeout, settleTimeout: cfg.SettleTimeout,
+		limiter: checker.NewLimiter(cfg.CheckGlobalConcurrency, cfg.CheckPerTargetConcurrency),
+	}
+}
+
+func (e *Engine) HandleStartJob(ctx context.Context, payload json.RawMessage) error {
+	var p StartPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return err
+	}
+	if p.EventID <= 0 || p.Seq <= 0 {
+		return errors.New("round.start: 缺少 event_id/seq")
+	}
+	unlock, err := e.gameboxes.AcquireEventLock(ctx, p.EventID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	ev, err := e.q.GetEvent(ctx, p.EventID)
+	if err != nil {
+		return err
+	}
+	if ev.Status != string(event.StatusRunning) {
+		return nil
+	}
+	roundRow, err := e.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: p.EventID, Seq: p.Seq,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil {
+		return err
+	}
+	if roundRow.Status == "settled" || roundRow.Status == "aborted" {
+		return nil
+	}
+	if _, err := e.gameboxes.ProvisionLocked(ctx, p.EventID); err != nil {
+		return err
+	}
+	if _, err := e.q.StartRound(ctx, db.StartRoundParams{
+		ID: roundRow.ID, DurationSeconds: ev.RoundDurationSeconds,
+	}); err != nil {
+		return err
+	}
+	roundRow, err = e.q.GetRound(ctx, roundRow.ID)
+	if err != nil {
+		return err
+	}
+	if roundRow.Status != "running" {
+		return nil
+	}
+	details, err := e.gameboxes.DetailsForEvent(ctx, p.EventID)
+	if err != nil {
+		return err
+	}
+	if err := e.rotateAndInject(ctx, ev, roundRow, details); err != nil {
+		e.log.Warn("flag rotation completed with failures", "event_id", p.EventID, "round_id", roundRow.ID, "error", err)
+	}
+	if err := e.enqueueChecks(ctx, roundRow, details); err != nil {
+		return err
+	}
+	if roundRow.EndedAt.Valid {
+		if _, err := EnqueueSettle(ctx, e.q, p.EventID, roundRow.ID, roundRow.EndedAt.Time); err != nil {
+			return err
+		}
+	}
+	e.audit(ctx, p.EventID, roundRow.ID, "round.started", map[string]any{"seq": roundRow.Seq, "gameboxes": len(details)})
+	return nil
+}
+
+func (e *Engine) rotateAndInject(ctx context.Context, ev db.Event, roundRow db.Round, details []gamebox.GameboxDetail) error {
+	gen := e.keyring.Generator(ev.FlagFormat)
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var failures []error
+	for _, detail := range details {
+		if detail.Gamebox.Status != "running" {
+			continue
+		}
+		detail := detail
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := e.rotateOne(ctx, gen, roundRow, detail); err != nil {
+				mu.Lock()
+				failures = append(failures, err)
+				mu.Unlock()
+				e.gameboxes.MarkError(ctx, detail.Gamebox.ID, err)
+				e.log.Warn("flag injection failed", "gamebox_id", detail.Gamebox.ID, "error", err)
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(failures...)
+}
+
+func (e *Engine) rotateOne(ctx context.Context, gen *flag.Generator, roundRow db.Round, detail gamebox.GameboxDetail) error {
+	gb := detail.Gamebox
+	plain := ""
+	if gb.CurrentFlagRound.Valid && gb.CurrentFlagRound.Int64 == int64(roundRow.Seq) && len(gb.CurrentFlagCiphertext) > 0 {
+		decrypted, err := gen.Decrypt(gb.CurrentFlagCiphertext)
+		if err != nil {
+			return err
+		}
+		plain = decrypted
+	} else {
+		generated, hash, ciphertext, err := gen.Generate()
+		if err != nil {
+			return err
+		}
+		if err := e.q.UpdateGameboxFlag(ctx, db.UpdateGameboxFlagParams{
+			ID: gb.ID, CurrentFlagCiphertext: ciphertext, CurrentFlagHash: hash,
+			CurrentFlagRound: pgtype.Int8{Int64: int64(roundRow.Seq), Valid: true},
+		}); err != nil {
+			return err
+		}
+		plain = generated
+	}
+
+	switch detail.Target.FlagDelivery {
+	case "file":
+		if !detail.Target.FlagFilePath.Valid {
+			return errors.New("文件型 Flag 缺少 flag_file_path")
+		}
+		return e.gameboxes.WriteFile(ctx, gb.ID, detail.Target.FlagFilePath.String, []byte(plain+"\n"))
+	case "checker":
+		chk, err := checker.ForTarget(detail.Target, e.checkerDir)
+		if err != nil {
+			return err
+		}
+		if !gb.HostPort.Valid {
+			return errors.New("实例没有宿主端口")
+		}
+		return chk.Put(ctx, checker.Input{
+			Host: e.publicHost, Port: int(gb.HostPort.Int32),
+			TeamID: detail.Team.ID, TeamName: detail.Team.Name,
+			TargetName: detail.Target.Name, Round: int(roundRow.Seq),
+			Flag: plain, Timeout: e.checkTimeout,
+		})
+	case "none":
+		return nil
+	default:
+		return fmt.Errorf("未知 Flag 交付方式 %q", detail.Target.FlagDelivery)
+	}
+}
+
+func (e *Engine) enqueueChecks(ctx context.Context, roundRow db.Round, details []gamebox.GameboxDetail) error {
+	for _, detail := range details {
+		if detail.Gamebox.Status != "running" {
+			continue
+		}
+		count, err := e.q.CountCheckResultsByRoundGamebox(ctx, db.CountCheckResultsByRoundGameboxParams{
+			RoundID: roundRow.ID, GameboxID: detail.Gamebox.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		if _, err := EnqueueCheck(ctx, e.q, roundRow.EventID, roundRow.ID, detail.Gamebox.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) audit(ctx context.Context, eventID, roundID int64, action string, detail any) {
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		raw = []byte(`{"error":"detail_marshal_failed"}`)
+	}
+	if err := e.q.InsertEventAuditLog(ctx, db.InsertEventAuditLogParams{
+		EventID:    pgtype.Int8{Int64: eventID, Valid: true},
+		Action:     action,
+		TargetType: pgtype.Text{String: "round", Valid: true},
+		TargetID:   pgtype.Text{String: fmt.Sprintf("%d", roundID), Valid: true},
+		Detail:     raw,
+	}); err != nil {
+		e.log.Error("round audit insert failed", "event_id", eventID, "round_id", roundID, "error", err)
+	}
+}
