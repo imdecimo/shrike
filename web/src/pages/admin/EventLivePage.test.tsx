@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { consoleApi } from '@/lib/console'
-import type { GameboxView, RealtimeMessage } from '@/lib/types'
+import { eventsApi } from '@/lib/events'
+import { teamsApi } from '@/lib/teams'
+import type { Event, EventStatus, GameboxView, RealtimeMessage, RoundView, Team } from '@/lib/types'
 import { EventLivePage } from './EventLivePage'
 
 const realtime = vi.hoisted(() => ({
@@ -36,6 +38,8 @@ vi.mock('@/lib/console', () => ({
     deleteBulletin: vi.fn(),
   },
 }))
+vi.mock('@/lib/events', () => ({ eventsApi: { transition: vi.fn() } }))
+vi.mock('@/lib/teams', () => ({ teamsApi: { list: vi.fn() } }))
 vi.mock('@/lib/realtime', () => ({
   wsURL: (id: number, topics: string[]) => {
     realtime.wsArg = { id, topics }
@@ -51,6 +55,31 @@ vi.mock('@/lib/realtime', () => ({
 const blueBox: GameboxView = {
   id: 9, event_id: 7, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop',
   internal_port: 80, status: 'running', created_at: '', updated_at: '',
+}
+
+const settledRound: RoundView = {
+  id: 1, event_id: 7, seq: 1, status: 'settled',
+  planned_start_at: '', started_at: '', ended_at: '', paused_at: null,
+}
+const runningRound: RoundView = {
+  id: 2, event_id: 7, seq: 3, status: 'running',
+  planned_start_at: '', started_at: '', ended_at: '', paused_at: null,
+}
+const blueTeam: Team = {
+  id: 1, event_id: 7, name: 'Blue', affiliation: '', invite_code: 'a',
+  status: 'approved', member_count: 2, created_at: '', updated_at: '',
+}
+
+function overviewWith(eventStatus: EventStatus) {
+  return {
+    overview: {
+      event_id: 7, event_status: eventStatus,
+      round: { id: 2, seq: 3, status: 'running', started_at: null, ended_at: null, paused_at: null },
+      gameboxes: { pending: 0, creating: 0, running: 5, stopped: 1, error: 0, removed: 0, total: 6 },
+      checks: { ok: 4, mumble: 1, down: 1, error: 0, total: 6 },
+      submissions: { total: 42, last_minute: 3 },
+    },
+  }
 }
 
 function renderPage() {
@@ -70,19 +99,12 @@ describe('EventLivePage', () => {
     realtime.connects = 0
     realtime.wsArg = null
     vi.clearAllMocks()
-    vi.mocked(consoleApi.overview).mockResolvedValue({
-      overview: {
-        event_id: 7, event_status: 'running',
-        round: { id: 2, seq: 3, status: 'running', started_at: null, ended_at: null, paused_at: null },
-        gameboxes: { pending: 0, creating: 0, running: 5, stopped: 1, error: 0, removed: 0, total: 6 },
-        checks: { ok: 4, mumble: 1, down: 1, error: 0, total: 6 },
-        submissions: { total: 42, last_minute: 3 },
-      },
-    })
+    vi.mocked(consoleApi.overview).mockResolvedValue(overviewWith('running'))
     vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [], counts: {} })
     vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [] })
     vi.mocked(consoleApi.adjustments).mockResolvedValue({ adjustments: [] })
     vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [] })
+    vi.mocked(teamsApi.list).mockResolvedValue({ teams: [] })
   })
 
   it('renders overview counts and the live round', async () => {
@@ -111,6 +133,8 @@ describe('EventLivePage', () => {
     expect(await screen.findByText(/· 裁判/)).toBeInTheDocument()
     expect(screen.getByText('裁判')).toBeInTheDocument()
     expect(screen.queryByText(/只读/)).toBeNull()
+    expect(await screen.findByRole('button', { name: '暂停' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '结束' })).not.toBeInTheDocument()
   })
 
   it('leaves overview polling and the socket closed for non-staff', async () => {
@@ -160,5 +184,56 @@ describe('EventLivePage', () => {
     expect(await screen.findByRole('button', { name: '重置 Blue shop' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '对账' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '拉起缺失实例' })).not.toBeInTheDocument()
+  })
+
+  it('pauses the event from the round panel and refetches rounds', async () => {
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [runningRound] })
+    vi.mocked(eventsApi.transition).mockResolvedValue({} as Event)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '暂停' }))
+    await waitFor(() => expect(eventsApi.transition).toHaveBeenCalledWith(7, 'pause'))
+    await waitFor(() => expect(vi.mocked(consoleApi.rounds).mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('finishes the event only after the confirmation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(eventsApi.transition).mockResolvedValue({} as Event)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '结束' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(eventsApi.transition).not.toHaveBeenCalled()
+  })
+
+  it('recomputes settled rounds from the earliest settled round', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(consoleApi.overview).mockResolvedValue(overviewWith('finished'))
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound, runningRound] })
+    vi.mocked(consoleApi.recompute).mockResolvedValue({ rounds: 1 })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /重算/ }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(consoleApi.recompute).toHaveBeenCalledWith(7, 1))
+  })
+
+  it('records an adjustment on the focused round', async () => {
+    vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound, runningRound] })
+    vi.mocked(teamsApi.list).mockResolvedValue({ teams: [blueTeam] })
+    vi.mocked(consoleApi.createAdjustment).mockResolvedValue({
+      adjustment: {
+        id: 5, event_id: 7, team_id: 1, round_id: 2, points: -20, reason: '迟到', created_by: 1, created_at: '',
+      },
+      recompute_required: true,
+    })
+    renderPage()
+    await screen.findByRole('option', { name: 'Blue' })
+    fireEvent.change(screen.getByLabelText('队伍'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('分值'), { target: { value: '-20' } })
+    fireEvent.change(screen.getByLabelText('原因'), { target: { value: '迟到' } })
+    fireEvent.click(screen.getByRole('button', { name: '记录加减分' }))
+    await waitFor(() =>
+      expect(consoleApi.createAdjustment).toHaveBeenCalledWith({
+        event_id: 7, team_id: 1, round_id: 2, points: -20, reason: '迟到',
+      }),
+    )
   })
 })

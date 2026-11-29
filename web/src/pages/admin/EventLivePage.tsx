@@ -5,12 +5,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { consoleApi } from '@/lib/console'
+import { eventsApi } from '@/lib/events'
 import { useEventRole } from '@/lib/eventRole'
 import { connectRealtime, wsURL } from '@/lib/realtime'
-import type { EventStatus, RealtimeTopic } from '@/lib/types'
+import { teamsApi } from '@/lib/teams'
+import type { EventAction, EventStatus, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
 import { InstanceMatrix } from './InstanceMatrix'
+import { RoundOpsPanel } from './RoundOpsPanel'
 
 const staffTopics: RealtimeTopic[] = ['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']
 
@@ -67,6 +70,59 @@ export function EventLivePage() {
   const reset = useMutation({ mutationFn: (gameboxId: number) => consoleApi.reset(gameboxId), onSuccess: refreshInstances })
   const reconcile = useMutation({ mutationFn: () => consoleApi.reconcile(id), onSuccess: refreshInstances })
   const provision = useMutation({ mutationFn: () => consoleApi.provision(id), onSuccess: refreshInstances })
+
+  const roundsQuery = useQuery({
+    queryKey: ['console-rounds', id],
+    queryFn: () => consoleApi.rounds(id),
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    retry: false,
+  })
+  const teamsQuery = useQuery({
+    queryKey: ['teams', id],
+    queryFn: () => teamsApi.list(id),
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    retry: false,
+  })
+  const focusedRound = (() => {
+    const rounds = roundsQuery.data?.rounds ?? []
+    const ordered = [...rounds].sort((a, b) => a.seq - b.seq)
+    return ordered.filter((r) => r.status === 'running' || r.status === 'settling' || r.status === 'settled').at(-1)
+  })()
+  const focusedSeq = focusedRound?.seq ?? 0
+  const focusedRoundID = focusedRound?.id ?? 0
+  const adjustmentsQuery = useQuery({
+    queryKey: ['console-adjustments', id, focusedSeq],
+    queryFn: () => consoleApi.adjustments(id, focusedSeq),
+    enabled: id > 0 && focusedSeq > 0,
+    retry: false,
+  })
+
+  const refreshRounds = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['console-rounds', id] }),
+      queryClient.invalidateQueries({ queryKey: ['console-adjustments', id] }),
+      queryClient.invalidateQueries({ queryKey: ['console-overview', id] }),
+    ])
+  }
+  const transition = useMutation({
+    mutationFn: (action: EventAction) => eventsApi.transition(id, action),
+    onSuccess: refreshRounds,
+  })
+  const recompute = useMutation({
+    mutationFn: (seq: number) => consoleApi.recompute(id, seq),
+    onSuccess: refreshRounds,
+  })
+  const adjust = useMutation({
+    mutationFn: (input: { team_id: number; points: number; reason: string }) =>
+      consoleApi.createAdjustment({
+        event_id: id,
+        team_id: input.team_id,
+        round_id: focusedRoundID,
+        points: input.points,
+        reason: input.reason,
+      }),
+    onSuccess: refreshRounds,
+  })
 
   const handleReset = (gameboxId: number) => {
     if (!window.confirm('确定重置该实例吗？容器会被重建，端口可能变化。')) return
@@ -178,6 +234,41 @@ export function EventLivePage() {
           </CardContent>
         </Card>
       </div>
+
+      {data ? (
+        <div className="space-y-2">
+          <RoundOpsPanel
+            eventStatus={data.event_status}
+            rounds={roundsQuery.data?.rounds ?? []}
+            teams={teamsQuery.data?.teams ?? []}
+            adjustments={adjustmentsQuery.data?.adjustments ?? []}
+            canOperate={canOperate}
+            canFinish={canAdmin}
+            pending={transition.isPending || recompute.isPending || adjust.isPending}
+            onTransition={(action) => {
+              if (action === 'finish' && !window.confirm('确定结束比赛吗？')) return
+              transition.mutate(action)
+            }}
+            onRecompute={(seq) => {
+              if (!window.confirm(`从第 ${seq} 回合起重算全部已结算回合？`)) return
+              recompute.mutate(seq)
+            }}
+            onAdjust={(input) => {
+              if (focusedRoundID === 0) return
+              adjust.mutate(input)
+            }}
+          />
+          {mutationError(transition.error) ? (
+            <p className="text-sm text-red-400">{mutationError(transition.error)}</p>
+          ) : null}
+          {mutationError(recompute.error) ? (
+            <p className="text-sm text-red-400">{mutationError(recompute.error)}</p>
+          ) : null}
+          {mutationError(adjust.error) ? (
+            <p className="text-sm text-red-400">{mutationError(adjust.error)}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader><CardTitle>攻击动态</CardTitle></CardHeader>
