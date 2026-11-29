@@ -1,0 +1,232 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/flag"
+	"github.com/decimo/shrike/internal/gamebox"
+	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/store/storetest"
+	"github.com/decimo/shrike/internal/submission"
+)
+
+type playerEnv struct {
+	pool     *pgxpool.Pool
+	q        *db.Queries
+	h        http.Handler
+	blueTok  string
+	blueCSRF string
+	redTok   string
+	redCSRF  string
+	eventID  int64
+	blueFlag string
+	redFlag  string
+}
+
+func newPlayerEnv(t *testing.T) playerEnv {
+	t.Helper()
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	fake := gamebox.NewFake()
+	svc := gamebox.NewService(gamebox.ServiceConfig{
+		Pool: pool, Runtime: fake, Ports: gamebox.PortPool{Start: 19600, End: 19610},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	keyring, err := flag.NewKeyring([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("NewKeyring: %v", err)
+	}
+	h := New(Deps{
+		Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q,
+		Gameboxes: svc, Flags: keyring, Submissions: submission.NewService(q, keyring),
+	})
+	ctx := context.Background()
+	var eventID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO events (name,screen_token,status,round_duration_seconds) VALUES ('p','tok','running',300) RETURNING id`).
+		Scan(&eventID); err != nil {
+		t.Fatalf("insert event: %v", err)
+	}
+	var targetID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO targets (event_id,name,image,internal_port,attack_points) VALUES ($1,'web','nginx:latest',80,50) RETURNING id`,
+		eventID).Scan(&targetID); err != nil {
+		t.Fatalf("insert target: %v", err)
+	}
+	blueTok, blueCSRF, blueID := newTestUserSession(t, pool, q, "blue", "user")
+	redTok, redCSRF, redID := newTestUserSession(t, pool, q, "red", "user")
+	var blueTeam, redTeam int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO teams (event_id,name,invite_code,status) VALUES ($1,'Blue','inv-p-blue','approved') RETURNING id`,
+		eventID).Scan(&blueTeam); err != nil {
+		t.Fatalf("insert blue team: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO teams (event_id,name,invite_code,status) VALUES ($1,'Red','inv-p-red','approved') RETURNING id`,
+		eventID).Scan(&redTeam); err != nil {
+		t.Fatalf("insert red team: %v", err)
+	}
+	for _, pair := range []struct {
+		teamID int64
+		userID int64
+	}{{blueTeam, blueID}, {redTeam, redID}} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO team_members (team_id,user_id,event_id,role) VALUES ($1,$2,$3,'captain')`,
+			pair.teamID, pair.userID, eventID); err != nil {
+			t.Fatalf("insert member: %v", err)
+		}
+	}
+	roundRow, err := q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateRound: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE rounds SET status='running', started_at=now(), ended_at=now()+interval '5 minutes' WHERE id=$1`,
+		roundRow.ID); err != nil {
+		t.Fatalf("start round: %v", err)
+	}
+	gen := keyring.Generator("flag")
+	flags := make([]string, 0, 2)
+	for _, teamID := range []int64{blueTeam, redTeam} {
+		plain, hash, cipher, err := gen.Generate()
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO gameboxes (event_id,team_id,target_id,status,current_flag_ciphertext,current_flag_hash,current_flag_round,host_port)
+			 VALUES ($1,$2,$3,'running',$4,$5,1,20001)`,
+			eventID, teamID, targetID, cipher, hash); err != nil {
+			t.Fatalf("insert gamebox: %v", err)
+		}
+		flags = append(flags, plain)
+	}
+	return playerEnv{
+		pool: pool, q: q, h: h, blueTok: blueTok, blueCSRF: blueCSRF,
+		redTok: redTok, redCSRF: redCSRF, eventID: eventID,
+		blueFlag: flags[0], redFlag: flags[1],
+	}
+}
+
+func (e playerEnv) get(t *testing.T, path, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestCurrentEventHidesScreenToken(t *testing.T) {
+	e := newPlayerEnv(t)
+	// The endpoint is public: schedule and rules are useful before login.
+	rec := e.get(t, "/api/events/current", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := body["screen_token"]; ok {
+		t.Fatalf("response exposed screen_token: %s", rec.Body.String())
+	}
+	if id, _ := body["id"].(float64); int64(id) != e.eventID || body["status"] != "running" {
+		t.Fatalf("unexpected body: %s", rec.Body.String())
+	}
+}
+
+func TestPlayerSubmissionMatrix(t *testing.T) {
+	e := newPlayerEnv(t)
+	// Blue cannot submit its own flag.
+	rec := postJSONCSRF(t, e.h, "/api/submissions", e.blueTok, e.blueCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("self status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	// Red submits Blue's flag.
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("valid status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	// Duplicate.
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	// Invalid format.
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": "nope"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	// Closed.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE events SET status='paused' WHERE id=$1`, e.eventID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("closed status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlayerOwnFlagVisibility(t *testing.T) {
+	e := newPlayerEnv(t)
+	rec := e.get(t, "/api/me/gameboxes", e.blueTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("blue gameboxes status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Gameboxes []struct {
+			Flag string `json:"flag"`
+		} `json:"gameboxes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Gameboxes) != 1 {
+		t.Fatalf("blue gameboxes = %s, %v", rec.Body.String(), err)
+	}
+	if body.Gameboxes[0].Flag != e.blueFlag {
+		t.Fatalf("blue own flag = %q, want %q", body.Gameboxes[0].Flag, e.blueFlag)
+	}
+	rec = e.get(t, "/api/me/gameboxes", e.redTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("red gameboxes status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte(e.blueFlag)) {
+		t.Fatalf("red response leaked blue flag")
+	}
+	// Hidden own flag.
+	if _, err := e.pool.Exec(context.Background(),
+		`UPDATE events SET rules = jsonb_set(rules, '{show_own_flag}', 'false') WHERE id=$1`, e.eventID); err != nil {
+		t.Fatalf("hide flag: %v", err)
+	}
+	rec = e.get(t, "/api/me/gameboxes", e.blueTok)
+	if bytes.Contains(rec.Body.Bytes(), []byte(e.blueFlag)) {
+		t.Fatalf("show_own_flag=false leaked flag")
+	}
+}
+
+func TestSubmissionRateLimit(t *testing.T) {
+	e := newPlayerEnv(t)
+	for i := 0; i < 10; i++ {
+		rec := postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": "nope"})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("request %d status = %d", i, rec.Code)
+		}
+	}
+	rec := postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": "nope"})
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("11th status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}

@@ -15,9 +15,11 @@ import (
 
 	"github.com/decimo/shrike/internal/auth"
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/submission"
 )
 
 const sessionCookieName = "shrike_session"
@@ -30,6 +32,10 @@ type Handlers struct {
 
 	preflight preflight.Runner
 	gameboxes *gamebox.Service
+
+	submissions   *submission.Service
+	flags         *flag.Keyring
+	submitLimiter *keyedLimiter
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
@@ -70,9 +76,12 @@ func newHandlers(deps Deps) *Handlers {
 	}
 	return &Handlers{
 		cfg: cfg, log: logger, pool: deps.Pool, q: deps.Queries,
-		preflight:    pf,
-		gameboxes:    deps.Gameboxes,
-		loginLimiter: newKeyedLimiter(), dummyHash: dummy,
+		preflight:     pf,
+		gameboxes:     deps.Gameboxes,
+		submissions:   deps.Submissions,
+		flags:         deps.Flags,
+		submitLimiter: newKeyedLimiter(),
+		loginLimiter:  newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,
 		loginPerKeyRate:  rate.Limit(loginAttemptsPerMinute / 60.0),
