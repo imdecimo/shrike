@@ -700,7 +700,6 @@ Expected: PASS（含既有 `TestPlayer*` 测试）。
 git add internal/store internal/httpapi
 git commit -m "feat: add player APIs for reads, batch submit and self reset"
 ```
-```
 
 ---
 
