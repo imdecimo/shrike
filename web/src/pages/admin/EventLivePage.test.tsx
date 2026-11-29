@@ -131,7 +131,7 @@ describe('EventLivePage', () => {
   })
 
   it('resets a gamebox and refetches the matrix', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [blueBox], counts: {} })
     vi.mocked(consoleApi.reset).mockResolvedValue({ gamebox_id: 9, host_port: 20001, port_changed: false })
     renderPage()
@@ -139,8 +139,18 @@ describe('EventLivePage', () => {
     expect(screen.getByRole('button', { name: '对账' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '拉起缺失实例' })).toBeInTheDocument()
     fireEvent.click(resetButton)
+    expect(confirm).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(consoleApi.reset).toHaveBeenCalledWith(9))
     await waitFor(() => expect(vi.mocked(consoleApi.gameboxes).mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('skips the reset when the confirmation is cancelled', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [blueBox], counts: {} })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '重置 Blue shop' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(consoleApi.reset).not.toHaveBeenCalled()
   })
 
   it('lets referees reset instances but not reconcile or provision', async () => {

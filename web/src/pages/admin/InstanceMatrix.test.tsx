@@ -30,7 +30,7 @@ describe('InstanceMatrix', () => {
     expect(onReset).toHaveBeenCalledWith(9)
   })
 
-  it('hides write actions for referees', () => {
+  it('hides reset when canReset is false', () => {
     render(
       <InstanceMatrix
         boxes={[box({ id: 9 })]}
