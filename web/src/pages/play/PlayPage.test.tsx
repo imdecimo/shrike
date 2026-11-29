@@ -81,6 +81,7 @@ describe('PlayPage', () => {
     vi.mocked(playerApi.submit).mockResolvedValue({ accepted: true, points: 50, round_seq: 1 })
     renderPage()
     expect(await screen.findByText('shop')).toBeInTheDocument()
+    expect(screen.getByText(/赛事 进行中/)).toBeInTheDocument()
     expect(screen.getByText('flag{own}')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('提交 Flag'), { target: { value: 'flag{captured}' } })
     fireEvent.click(screen.getByRole('button', { name: '提交' }))
@@ -102,6 +103,40 @@ describe('PlayPage', () => {
     expect(await screen.findByText('先去创建或加入队伍')).toBeInTheDocument()
   })
 
+  it('shows an error and retry when the team request fails', async () => {
+    vi.mocked(playerApi.team).mockRejectedValue(new ApiError(500, 'internal', '服务器错误'))
+    renderPage()
+    expect(await screen.findByText('服务器错误')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('你还没有队伍。')).toBeNull()
+  })
+
+  it('shows an error and retry when the event request fails', async () => {
+    vi.mocked(playerApi.event).mockRejectedValue(new ApiError(500, 'internal', '服务器错误'))
+    renderPage()
+    expect(await screen.findByText('服务器错误')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('当前没有可参与的赛事，请等待主办方开放报名。')).toBeNull()
+  })
+
+  it('treats a 404 event as no event', async () => {
+    vi.mocked(playerApi.event).mockRejectedValue(new ApiError(404, 'no_event', '没有赛事'))
+    renderPage()
+    expect(await screen.findByText('当前没有可参与的赛事，请等待主办方开放报名。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  })
+
+  it('blocks submission while the team is pending', async () => {
+    vi.mocked(playerApi.team).mockResolvedValue({
+      team: { id: 1, name: 'Blue', status: 'pending', invite_code: 'inv', member_count: 1 },
+    } as never)
+    renderPage()
+    expect(await screen.findByText('队伍尚未通过审核，暂时不能提交 Flag。')).toBeInTheDocument()
+    expect(screen.getByText('待审核')).toBeInTheDocument()
+    expect(screen.queryByText('提交 Flag')).toBeNull()
+    expect(screen.queryByText('批量提交')).toBeNull()
+  })
+
   it('submits a batch and shows per-line results', async () => {
     vi.mocked(playerApi.submitBatch).mockResolvedValue({
       results: [
@@ -120,6 +155,46 @@ describe('PlayPage', () => {
     expect(await screen.findByText('Flag 不存在')).toBeInTheDocument()
   })
 
+  it('keeps the batch text and labels each line when a result fails', async () => {
+    vi.mocked(playerApi.submitBatch).mockResolvedValue({
+      results: [
+        { accepted: true, points: 50, round_seq: 1 },
+        { accepted: false, points: 0, round_seq: 1, code: 'not_found', message: 'Flag 不存在' },
+      ],
+    })
+    renderPage()
+    const textarea = await screen.findByLabelText('批量提交')
+    fireEvent.change(textarea, { target: { value: 'flag{a}\nflag{b}' } })
+    fireEvent.click(screen.getByRole('button', { name: '批量提交' }))
+    await waitFor(() =>
+      expect(playerApi.submitBatch).toHaveBeenCalledWith(['flag{a}', 'flag{b}']),
+    )
+    const items = await screen.findAllByRole('listitem')
+    expect(items[1]).toHaveTextContent('第 2 条（与输入顺序一致）：Flag 不存在')
+    expect(screen.getByText('结果按输入顺序排列，第 N 条对应第 N 个 Flag。')).toBeInTheDocument()
+    expect(textarea).toHaveValue('flag{a}\nflag{b}')
+  })
+
+  it('clears the batch text when every result was accepted', async () => {
+    vi.mocked(playerApi.submitBatch).mockResolvedValue({
+      results: [
+        { accepted: true, points: 50, round_seq: 1 },
+        { accepted: true, points: 50, round_seq: 1 },
+      ],
+    })
+    renderPage()
+    const textarea = await screen.findByLabelText('批量提交')
+    fireEvent.change(textarea, { target: { value: 'flag{a}\nflag{b}' } })
+    fireEvent.click(screen.getByRole('button', { name: '批量提交' }))
+    await waitFor(() => expect(textarea).toHaveValue(''))
+  })
+
+  it('does not offer self reset when the rules disable it', async () => {
+    renderPage()
+    expect(await screen.findByText('shop')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重置我的 shop' })).toBeNull()
+  })
+
   it('offers self reset only when the rules allow it', async () => {
     vi.mocked(playerApi.event).mockResolvedValue({
       ...event,
@@ -129,5 +204,22 @@ describe('PlayPage', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: '重置我的 shop' }))
     await waitFor(() => expect(playerApi.selfReset).toHaveBeenCalledWith(9))
+  })
+
+  it('clears the previous result when a new submit fails', async () => {
+    vi.mocked(playerApi.submit).mockResolvedValueOnce({ accepted: true, points: 50, round_seq: 1 })
+    renderPage()
+    const input = await screen.findByLabelText('提交 Flag')
+    fireEvent.change(input, { target: { value: 'flag{a}' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(await screen.findByText(/得分 \+50/)).toBeInTheDocument()
+
+    vi.mocked(playerApi.submit).mockRejectedValueOnce(
+      new ApiError(429, 'rate_limited', '提交过于频繁'),
+    )
+    fireEvent.change(input, { target: { value: 'flag{b}' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(await screen.findByText('提交过于频繁')).toBeInTheDocument()
+    expect(screen.queryByText(/得分 \+50/)).toBeNull()
   })
 })

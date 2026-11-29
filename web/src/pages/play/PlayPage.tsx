@@ -18,6 +18,34 @@ function errorText(error: unknown): string {
   return '操作失败，请稍后重试。'
 }
 
+const eventStatusLabels: Record<string, string> = {
+  draft: '草稿',
+  preflight: '预检中',
+  registration: '报名中',
+  ready: '待开始',
+  running: '进行中',
+  paused: '已暂停',
+  finished: '已结束',
+  archived: '已归档',
+}
+
+const gameboxStatusLabels: Record<string, string> = {
+  pending: '待启动',
+  creating: '创建中',
+  running: '运行中',
+  stopped: '已停止',
+  error: '异常',
+  removed: '已移除',
+}
+
+function statusLabel(labels: Record<string, string>, value: string): string {
+  return labels[value] ?? value
+}
+
+function isNoEvent(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
 export function PlayPage() {
   const me = useRequireLogin()
   const queryClient = useQueryClient()
@@ -49,6 +77,9 @@ export function PlayPage() {
 
   const submit = useMutation({
     mutationFn: () => playerApi.submit(flag.trim()),
+    onMutate: () => {
+      setLastResult(null)
+    },
     onSuccess: async (result) => {
       setFlag('')
       setLastResult(result)
@@ -63,9 +94,14 @@ export function PlayPage() {
           .map((line) => line.trim())
           .filter((line) => line.length > 0),
       ),
+    onMutate: () => {
+      setBatchResults([])
+    },
     onSuccess: async (data) => {
       setBatchResults(data.results)
-      setBatchText('')
+      if (data.results.every((result) => result.accepted)) {
+        setBatchText('')
+      }
       await queryClient.invalidateQueries({ queryKey: ['player-submissions'] })
     },
   })
@@ -76,13 +112,50 @@ export function PlayPage() {
     },
   })
 
-  if (me.isLoading || eventQuery.isLoading) {
+  if (me.isLoading || eventQuery.isLoading || teamQuery.isLoading) {
     return <PlayPageShell title="我的比赛"><p className="text-slate-400">加载中…</p></PlayPageShell>
+  }
+  if (eventQuery.isError && !isNoEvent(eventQuery.error)) {
+    return (
+      <PlayPageShell title="我的比赛">
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-red-400">{errorText(eventQuery.error)}</p>
+            <Button
+              variant="outline"
+              disabled={eventQuery.isFetching}
+              onClick={() => void eventQuery.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      </PlayPageShell>
+    )
   }
   if (!event) {
     return (
       <PlayPageShell title="我的比赛">
         <p className="text-slate-400">当前没有可参与的赛事，请等待主办方开放报名。</p>
+      </PlayPageShell>
+    )
+  }
+
+  if (teamQuery.isError) {
+    return (
+      <PlayPageShell title={event.name}>
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-red-400">{errorText(teamQuery.error)}</p>
+            <Button
+              variant="outline"
+              disabled={teamQuery.isFetching}
+              onClick={() => void teamQuery.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
       </PlayPageShell>
     )
   }
@@ -105,7 +178,7 @@ export function PlayPage() {
   return (
     <PlayPageShell
       title={event.name}
-      subtitle={`队伍 ${team.name} · 赛事 ${event.status}${event.end_at ? ` · 截止 ${new Date(event.end_at).toLocaleString('zh-CN')}` : ''}`}
+      subtitle={`队伍 ${team.name} · 赛事 ${statusLabel(eventStatusLabels, event.status)}${event.end_at ? ` · 截止 ${new Date(event.end_at).toLocaleString('zh-CN')}` : ''}`}
       actions={<Badge variant={approved ? 'success' : 'warning'}>{approved ? '已批准' : '待审核'}</Badge>}
     >
       {bulletinsQuery.data && bulletinsQuery.data.bulletins.length > 0 ? (
@@ -134,7 +207,7 @@ export function PlayPage() {
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-medium">{box.target_name}</span>
                   <div className="flex items-center gap-2">
-                    <Badge variant={box.status === 'running' ? 'success' : 'warning'}>{box.status}</Badge>
+                    <Badge variant={box.status === 'running' ? 'success' : 'warning'}>{statusLabel(gameboxStatusLabels, box.status)}</Badge>
                     {event.rules.self_reset === 'cooldown' ? (
                       <Button
                         variant="outline"
@@ -219,14 +292,17 @@ export function PlayPage() {
             </Button>
             {batchSubmit.error ? <p className="text-sm text-red-400">{errorText(batchSubmit.error)}</p> : null}
             {batchResults.length > 0 ? (
-              <ul className="space-y-1 text-sm">
-                {batchResults.map((result, index) => (
-                  <li key={index} className={result.accepted ? 'text-emerald-300' : 'text-red-400'}>
-                    第 {index + 1} 行：
-                    <span>{result.accepted ? `+${result.points}` : result.message ?? result.code}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="space-y-1">
+                <p className="text-xs text-slate-400">结果按输入顺序排列，第 N 条对应第 N 个 Flag。</p>
+                <ul className="space-y-1 text-sm">
+                  {batchResults.map((result, index) => (
+                    <li key={index} className={result.accepted ? 'text-emerald-300' : 'text-red-400'}>
+                      第 {index + 1} 条（与输入顺序一致）：
+                      <span>{result.accepted ? `+${result.points}` : result.message ?? result.code}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
           </CardContent>
         </Card>
