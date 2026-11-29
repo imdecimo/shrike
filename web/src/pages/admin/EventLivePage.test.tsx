@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { consoleApi } from '@/lib/console'
 import type { RealtimeMessage } from '@/lib/types'
@@ -124,5 +124,18 @@ describe('EventLivePage', () => {
     expect(realtime.wsArg!.topics).toEqual(
       expect.arrayContaining(['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']),
     )
+  })
+
+  it('resets a gamebox and refetches the matrix', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({
+      gameboxes: [{ id: 9, event_id: 7, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop', internal_port: 80, status: 'running', created_at: '', updated_at: '' }],
+      counts: {},
+    })
+    vi.mocked(consoleApi.reset).mockResolvedValue({ gamebox_id: 9, host_port: 20001, port_changed: false })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '重置 Blue shop' }))
+    await waitFor(() => expect(consoleApi.reset).toHaveBeenCalledWith(9))
+    await waitFor(() => expect(vi.mocked(consoleApi.gameboxes).mock.calls.length).toBeGreaterThan(1))
   })
 })

@@ -1,7 +1,8 @@
 import { useEffect, useReducer } from 'react'
 import { useParams } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { consoleApi } from '@/lib/console'
 import { useEventRole } from '@/lib/eventRole'
@@ -9,6 +10,7 @@ import { connectRealtime, wsURL } from '@/lib/realtime'
 import type { EventStatus, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
+import { InstanceMatrix } from './InstanceMatrix'
 
 const staffTopics: RealtimeTopic[] = ['scoreboard', 'gameboxes', 'submissions', 'bulletins', 'round']
 
@@ -27,6 +29,11 @@ function eventStatusLabel(status: EventStatus): string {
   return eventStatusLabels[status] ?? status
 }
 
+function mutationError(error: unknown): string | null {
+  if (!error) return null
+  return error instanceof Error ? error.message : '操作失败'
+}
+
 export function EventLivePage() {
   const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
   const id = Number(eventId)
@@ -41,6 +48,28 @@ export function EventLivePage() {
     refetchInterval: 5000,
     retry: false,
   })
+
+  const queryClient = useQueryClient()
+  const boxesQuery = useQuery({
+    queryKey: ['console-gameboxes', id],
+    queryFn: () => consoleApi.gameboxes(id),
+    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    retry: false,
+  })
+  const refreshInstances = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['console-gameboxes', id] }),
+      queryClient.invalidateQueries({ queryKey: ['console-overview', id] }),
+    ])
+  }
+  const reset = useMutation({ mutationFn: (gameboxId: number) => consoleApi.reset(gameboxId), onSuccess: refreshInstances })
+  const reconcile = useMutation({ mutationFn: () => consoleApi.reconcile(id), onSuccess: refreshInstances })
+  const provision = useMutation({ mutationFn: () => consoleApi.provision(id), onSuccess: refreshInstances })
+
+  const handleReset = (gameboxId: number) => {
+    if (!window.confirm('确定重置该实例吗？容器会被重建，端口可能变化。')) return
+    reset.mutate(gameboxId)
+  }
 
   useEffect(() => {
     if (id <= 0 || role.isLoading || role.role === 'none') return
@@ -96,6 +125,36 @@ export function EventLivePage() {
           <CardContent className="text-2xl font-semibold">{data ? data.submissions.last_minute : '—'}</CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle>实例矩阵</CardTitle>
+          {canWrite ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
+                {reconcile.isPending ? '对账中…' : '对账'}
+              </Button>
+              <Button variant="outline" size="sm" disabled={provision.isPending} onClick={() => provision.mutate()}>
+                {provision.isPending ? '排队中…' : '拉起缺失实例'}
+              </Button>
+            </div>
+          ) : null}
+        </CardHeader>
+        <CardContent>
+          <InstanceMatrix
+            boxes={(boxesQuery.data?.gameboxes ?? []).map((box) => {
+              const live = state.gameboxes[box.id]
+              return live ? { ...box, status: live.status } : box
+            })}
+            checks={state.checks}
+            canWrite={canWrite}
+            pendingId={reset.isPending ? reset.variables ?? null : null}
+            onReset={handleReset}
+          />
+          {mutationError(reset.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reset.error)}</p> : null}
+          {mutationError(reconcile.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reconcile.error)}</p> : null}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <RoundClock round={state.round.round} eventStatus={state.round.event_status} />
