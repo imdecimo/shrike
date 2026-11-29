@@ -14,11 +14,9 @@ export function BulletinTicker({ bulletins, intervalMs = 8000 }: { bulletins: Bu
     const id = window.setInterval(() => setIndex((value) => (value + 1) % bulletins.length), intervalMs)
     return () => window.clearInterval(id)
   }, [bulletins.length, intervalMs])
-  useEffect(() => {
-    if (index >= bulletins.length) setIndex(0)
-  }, [bulletins.length, index])
 
-  const current = bulletins[index]
+  const safeIndex = bulletins.length ? index % bulletins.length : 0
+  const current = bulletins[safeIndex]
   if (!current) {
     return <p className="rounded-2xl border border-white/10 bg-slate-900/80 p-5 text-slate-500">暂无公告</p>
   }
@@ -32,7 +30,7 @@ export function BulletinTicker({ bulletins, intervalMs = 8000 }: { bulletins: Bu
       <div className="flex items-center justify-between text-xs uppercase tracking-[0.3em]">
         <span>{current.severity === 'info' ? '公告' : current.severity === 'warning' ? '注意' : '紧急'}</span>
         <span>
-          {index + 1}/{bulletins.length}
+          {safeIndex + 1}/{bulletins.length}
         </span>
       </div>
       <h3 className="mt-2 text-2xl font-semibold">{current.title}</h3>

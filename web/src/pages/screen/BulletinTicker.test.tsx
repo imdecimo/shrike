@@ -10,6 +10,7 @@ const bulletins: BulletinRow[] = [
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -31,13 +32,40 @@ describe('BulletinTicker', () => {
   })
 
   it('does not start a timer for a single bulletin', () => {
-    vi.useFakeTimers()
+    const spy = vi.spyOn(window, 'setInterval')
     render(<BulletinTicker bulletins={[bulletins[0]!]} intervalMs={8000} />)
 
-    act(() => {
-      vi.advanceTimersByTime(24_000)
-    })
+    expect(spy).not.toHaveBeenCalled()
+    expect(screen.getByText('第一回合开始')).toBeInTheDocument()
+    expect(screen.getByText('1/1')).toBeInTheDocument()
+  })
 
+  it('never flashes the empty hint when the list shrinks', async () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<BulletinTicker bulletins={bulletins} intervalMs={8000} />)
+
+    act(() => {
+      vi.advanceTimersByTime(8000)
+    })
+    expect(screen.getByText('服务异常')).toBeInTheDocument()
+
+    const flashes: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node.nodeType === Node.ELEMENT_NODE && node.textContent === '暂无公告') {
+            flashes.push(node.textContent)
+          }
+        }
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+
+    rerender(<BulletinTicker bulletins={[bulletins[0]!]} intervalMs={8000} />)
+    await Promise.resolve()
+    observer.disconnect()
+
+    expect(flashes).toEqual([])
     expect(screen.getByText('第一回合开始')).toBeInTheDocument()
     expect(screen.getByText('1/1')).toBeInTheDocument()
   })

@@ -19,21 +19,24 @@ export function formatClock(ms: number): string {
 export function RoundClock({
   round,
   eventStatus,
-  now = Date.now(),
+  now,
 }: {
   round: RoundInfo | null
   eventStatus: EventStatus
   now?: number
 }) {
-  const [tick, setTick] = useState(0)
-  useEffect(() => setTick(0), [round?.id])
+  const [current, setCurrent] = useState(() => now ?? Date.now())
   useEffect(() => {
+    setCurrent(now ?? Date.now())
+  }, [now, round?.id, round?.paused_at, round?.ended_at])
+  useEffect(() => {
+    if (now !== undefined) return
     if (round?.paused_at || (eventStatus !== 'running' && eventStatus !== 'paused')) return
-    const id = window.setInterval(() => setTick((value) => value + 1), 1000)
+    const id = window.setInterval(() => setCurrent(Date.now()), 1000)
     return () => window.clearInterval(id)
-  }, [round?.paused_at, eventStatus])
+  }, [now, round?.paused_at, eventStatus])
 
-  const remaining = roundRemainingMs(round, now + tick * 1000)
+  const remaining = roundRemainingMs(round, current)
   const paused = Boolean(round?.paused_at)
   return (
     <div className="rounded-2xl border border-white/10 bg-slate-900/80 p-6 text-center" data-testid="round-clock">
