@@ -18,6 +18,7 @@ import (
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/submission"
 )
@@ -32,6 +33,7 @@ type Handlers struct {
 
 	preflight preflight.Runner
 	gameboxes *gamebox.Service
+	rounds    *round.Engine
 
 	submissions   *submission.Service
 	flags         *flag.Keyring
@@ -78,6 +80,7 @@ func newHandlers(deps Deps) *Handlers {
 		cfg: cfg, log: logger, pool: deps.Pool, q: deps.Queries,
 		preflight:     pf,
 		gameboxes:     deps.Gameboxes,
+		rounds:        deps.Rounds,
 		submissions:   deps.Submissions,
 		flags:         deps.Flags,
 		submitLimiter: newKeyedLimiter(),
