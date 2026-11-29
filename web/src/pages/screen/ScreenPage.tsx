@@ -3,6 +3,12 @@ import { useEffect, useReducer, useState } from 'react'
 import { api } from '@/lib/api'
 import { connectRealtime, wsURL, type RealtimeStatus } from '@/lib/realtime'
 import type { ScreenEvent } from '@/lib/types'
+import { AttackFeed } from './AttackFeed'
+import { BulletinTicker } from './BulletinTicker'
+import { RoundClock } from './RoundClock'
+import { ScoreBoard } from './ScoreBoard'
+import { ScoreRaceChart } from './ScoreRaceChart'
+import { SlaMatrix } from './SlaMatrix'
 import { applyMessage, initialScreenState } from './state'
 
 export function ScreenPage() {
@@ -36,15 +42,25 @@ export function ScreenPage() {
     return <p className="p-10 text-2xl text-slate-300">正在连接大屏…</p>
   }
   return (
-    <section className="min-h-screen bg-slate-950 p-8 text-slate-100" data-testid="screen">
-      <header className="flex items-baseline justify-between">
+    <section className="min-h-screen bg-slate-950 p-6 text-slate-100" data-testid="screen">
+      <header className="mb-6 flex items-baseline justify-between">
         <h1 className="text-4xl font-semibold tracking-wide">{screen.data.name}</h1>
         <span className="text-sm uppercase tracking-widest text-slate-400">{status}</span>
       </header>
-      <p className="mt-4 text-slate-400">
-        回合 {state.round.round?.seq ?? '—'} · {state.scoreboard.scores.length} 支队伍 ·{' '}
-        {state.submissions.length} 条最近提交
-      </p>
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="space-y-4 xl:col-span-2">
+          <RoundClock round={state.round.round} eventStatus={state.round.event_status} />
+          <ScoreRaceChart history={state.history} scores={state.scoreboard.scores} />
+        </div>
+        <ScoreBoard scores={state.scoreboard.scores} />
+        <div className="xl:col-span-2">
+          <SlaMatrix gameboxes={Object.values(state.gameboxes)} checks={state.checks} />
+        </div>
+        <AttackFeed submissions={state.submissions} />
+        <div className="xl:col-span-3">
+          <BulletinTicker bulletins={state.bulletins} />
+        </div>
+      </div>
     </section>
   )
 }
