@@ -1,10 +1,14 @@
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { Toaster } from '@/components/ui/sonner'
 
 const navLinkClass =
   'text-slate-300 transition-colors hover:text-cyan-300 data-[status=active]:text-cyan-300'
 
 export function Root() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  if (pathname.startsWith('/screen')) {
+    return <Outlet />
+  }
   return (
     <div className="min-h-full">
       <header className="border-b border-white/10 px-6 py-4">

@@ -79,3 +79,89 @@ export type StaffMember = { user_id: number; username: string; role: 'admin' | '
 export type PreflightCheck = { name: string; ok: boolean; message: string; warning?: boolean }
 export type PreflightReport = { ok: boolean; checks: PreflightCheck[] }
 export type FieldError = { field: string; message: string; row?: number }
+
+export type RealtimeTopic = 'scoreboard' | 'gameboxes' | 'submissions' | 'bulletins' | 'round'
+
+export type ScoreRow = {
+  team_id: number
+  team_name: string
+  live_attack: number
+  live_total: number
+  rank: number
+}
+
+export type ScorePoint = { round_seq: number; team_id: number; cumulative_total: number }
+
+export type ScoreboardPayload = {
+  round_seq: number
+  mode: 'fixed' | 'split'
+  scores: ScoreRow[]
+  history?: ScorePoint[]
+}
+
+export type GameboxState = {
+  id: number
+  team_id: number
+  team_name: string
+  target_id: number
+  target_name: string
+  status: 'pending' | 'creating' | 'running' | 'stopped' | 'error' | 'removed'
+}
+
+export type CheckState = {
+  gamebox_id: number
+  status: 'ok' | 'mumble' | 'down' | 'error'
+  checked_at: string
+}
+
+export type GameboxesPayload = { gameboxes?: GameboxState[]; checks?: CheckState[] }
+
+export type SubmissionRow = {
+  id: number
+  round_seq: number
+  submitter_team_id: number
+  submitter_team_name: string
+  victim_team_name: string
+  target_name: string
+  points: number
+  created_at: string
+}
+
+export type SubmissionsPayload = { submissions?: SubmissionRow[] }
+
+export type BulletinRow = {
+  id: number
+  title: string
+  body: string
+  severity: 'info' | 'warning' | 'critical'
+  published_at: string
+}
+
+export type BulletinsPayload = { bulletins?: BulletinRow[]; deleted_id?: number }
+
+export type RoundInfo = {
+  id: number
+  seq: number
+  status: string
+  started_at: string | null
+  ended_at: string | null
+  paused_at: string | null
+}
+
+export type RoundPayload = { event_status: EventStatus; round: RoundInfo | null }
+
+export type ScreenEvent = {
+  event_id: number
+  name: string
+  status: EventStatus
+  round_duration_seconds: number
+  topics: RealtimeTopic[]
+}
+
+export type RealtimeMessage = {
+  type: 'snapshot' | 'event' | 'error'
+  topic: RealtimeTopic
+  seq: number
+  data: unknown
+  at: string
+}
