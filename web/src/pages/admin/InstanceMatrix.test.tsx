@@ -20,7 +20,7 @@ describe('InstanceMatrix', () => {
       <InstanceMatrix
         boxes={[box({ id: 9 }), box({ id: 10, team_id: 2, team_name: 'Red', status: 'error' })]}
         checks={{ 9: { gamebox_id: 9, status: 'ok', checked_at: '' } }}
-        canWrite
+        canReset
         pendingId={null}
         onReset={onReset}
       />,
@@ -35,7 +35,7 @@ describe('InstanceMatrix', () => {
       <InstanceMatrix
         boxes={[box({ id: 9 })]}
         checks={{}}
-        canWrite={false}
+        canReset={false}
         pendingId={null}
         onReset={() => {}}
       />,

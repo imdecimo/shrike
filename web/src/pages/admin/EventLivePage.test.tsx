@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { consoleApi } from '@/lib/console'
-import type { RealtimeMessage } from '@/lib/types'
+import type { GameboxView, RealtimeMessage } from '@/lib/types'
 import { EventLivePage } from './EventLivePage'
 
 const realtime = vi.hoisted(() => ({
@@ -48,6 +48,11 @@ vi.mock('@/lib/realtime', () => ({
   },
 }))
 
+const blueBox: GameboxView = {
+  id: 9, event_id: 7, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop',
+  internal_port: 80, status: 'running', created_at: '', updated_at: '',
+}
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -59,6 +64,7 @@ function renderPage() {
 
 describe('EventLivePage', () => {
   beforeEach(() => {
+    cleanup()
     auth.role = 'admin'
     realtime.handler = null
     realtime.connects = 0
@@ -126,14 +132,23 @@ describe('EventLivePage', () => {
 
   it('resets a gamebox and refetches the matrix', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    vi.mocked(consoleApi.gameboxes).mockResolvedValue({
-      gameboxes: [{ id: 9, event_id: 7, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop', internal_port: 80, status: 'running', created_at: '', updated_at: '' }],
-      counts: {},
-    })
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [blueBox], counts: {} })
     vi.mocked(consoleApi.reset).mockResolvedValue({ gamebox_id: 9, host_port: 20001, port_changed: false })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '重置 Blue shop' }))
+    const resetButton = await screen.findByRole('button', { name: '重置 Blue shop' })
+    expect(screen.getByRole('button', { name: '对账' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '拉起缺失实例' })).toBeInTheDocument()
+    fireEvent.click(resetButton)
     await waitFor(() => expect(consoleApi.reset).toHaveBeenCalledWith(9))
     await waitFor(() => expect(vi.mocked(consoleApi.gameboxes).mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('lets referees reset instances but not reconcile or provision', async () => {
+    auth.role = 'referee'
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [blueBox], counts: {} })
+    renderPage()
+    expect(await screen.findByRole('button', { name: '重置 Blue shop' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '对账' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '拉起缺失实例' })).not.toBeInTheDocument()
   })
 })

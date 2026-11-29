@@ -20,13 +20,13 @@ const checkTone: Record<string, string> = {
 export function InstanceMatrix({
   boxes,
   checks,
-  canWrite,
+  canReset,
   pendingId,
   onReset,
 }: {
   boxes: GameboxView[]
   checks: Record<number, CheckState>
-  canWrite: boolean
+  canReset: boolean
   pendingId: number | null
   onReset: (id: number) => void
 }) {
@@ -60,7 +60,7 @@ export function InstanceMatrix({
                     title={`${teamName} / ${item.target_name}: ${item.status}${check ? ` / ${check.status}` : ''}`}
                     className={`block h-6 rounded ${tone[item.status] ?? 'bg-slate-700'} ${check ? checkTone[check.status] ?? '' : ''}`}
                   />
-                  {canWrite ? (
+                  {canReset ? (
                     <Button
                       size="xs"
                       variant="outline"

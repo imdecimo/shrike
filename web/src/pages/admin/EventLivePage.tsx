@@ -55,6 +55,7 @@ export function EventLivePage() {
     queryKey: ['console-gameboxes', id],
     queryFn: () => consoleApi.gameboxes(id),
     enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    refetchInterval: 10_000,
     retry: false,
   })
   const refreshInstances = async () => {
@@ -132,7 +133,7 @@ export function EventLivePage() {
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>实例矩阵</CardTitle>
-          {canOperate ? (
+          {canAdmin ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
                 {reconcile.isPending ? '对账中…' : '对账'}
@@ -150,12 +151,13 @@ export function EventLivePage() {
               return live ? { ...box, status: live.status } : box
             })}
             checks={state.checks}
-            canWrite={canOperate}
+            canReset={canOperate}
             pendingId={reset.isPending ? reset.variables ?? null : null}
             onReset={handleReset}
           />
           {mutationError(reset.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reset.error)}</p> : null}
           {mutationError(reconcile.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reconcile.error)}</p> : null}
+          {mutationError(provision.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(provision.error)}</p> : null}
         </CardContent>
       </Card>
 
