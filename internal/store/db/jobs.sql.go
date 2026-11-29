@@ -126,6 +126,25 @@ func (q *Queries) CountPendingRoundJobs(ctx context.Context, arg CountPendingRou
 	return count, err
 }
 
+const countPendingStartJobs = `-- name: CountPendingStartJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='round.start'
+  AND (payload->>'event_id')::bigint = $1::bigint
+  AND (payload->>'seq')::int = $2::int
+`
+
+type CountPendingStartJobsParams struct {
+	EventID int64 `json:"event_id"`
+	Seq     int32 `json:"seq"`
+}
+
+func (q *Queries) CountPendingStartJobs(ctx context.Context, arg CountPendingStartJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingStartJobs, arg.EventID, arg.Seq)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const enqueueJob = `-- name: EnqueueJob :one
 INSERT INTO jobs (kind, payload, run_at, max_attempts)
 VALUES ($1, $2, $3, $4) RETURNING id, kind, payload, run_at, status, attempts, max_attempts, locked_by, locked_at, last_error, created_at, updated_at

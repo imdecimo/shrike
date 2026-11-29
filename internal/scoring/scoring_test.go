@@ -13,7 +13,7 @@ func baseInput() Input {
 			{ID: 2, Name: "Red", CreatedAt: t0.Add(time.Second)},
 		},
 		Targets: map[int64]Target{
-			10: {ID: 10, AttackPoints: 50, DefensePoints: 30},
+			10: {ID: 10, AttackPoints: 50, DefensePoints: 30, DefensePointsSet: true},
 		},
 		Gameboxes: []Gamebox{
 			{ID: 100, TeamID: 1, TargetID: 10},
@@ -51,7 +51,7 @@ func TestSettleFixedWithDefenseAndDownPenalty(t *testing.T) {
 func TestSettleSplitFloorAndRemainder(t *testing.T) {
 	in := baseInput()
 	in.AttackMode = "split"
-	in.Targets[10] = Target{ID: 10, AttackPoints: 50, DefensePoints: 0}
+	in.Targets[10] = Target{ID: 10, AttackPoints: 50, DefensePoints: 0, DefensePointsSet: true}
 	in.Checks[200] = Check{GameboxID: 200, Status: "ok", CheckedAt: in.RoundEndedAt}
 	in.Submissions = []Submission{
 		{ID: 1, SubmitterTeamID: 1, VictimGameboxID: 200, VictimTargetID: 10, SubmittedAt: in.RoundEndedAt.Add(-3 * time.Second)},
@@ -92,9 +92,31 @@ func TestSettleAdjustmentsAndCumulative(t *testing.T) {
 	}
 }
 
+func TestSettleExplicitZeroTargetDefense(t *testing.T) {
+	in := baseInput()
+	in.DefensePoints = 30
+	in.Targets[10] = Target{ID: 10, AttackPoints: 50, DefensePoints: 0, DefensePointsSet: true}
+	in.Checks[200] = Check{GameboxID: 200, Status: "ok", CheckedAt: in.RoundEndedAt}
+	res := Settle(in)
+	if got := teamByID(res, 1).Defense; got != 0 {
+		t.Fatalf("explicit zero target defense = %d, want 0", got)
+	}
+}
+
+func TestSettleUnsetTargetDefenseFallsBackToInput(t *testing.T) {
+	in := baseInput()
+	in.DefensePoints = 25
+	in.Targets[10] = Target{ID: 10, AttackPoints: 50}
+	in.Checks[200] = Check{GameboxID: 200, Status: "ok", CheckedAt: in.RoundEndedAt}
+	res := Settle(in)
+	if got := teamByID(res, 1).Defense; got != 25 {
+		t.Fatalf("fallback defense = %d, want 25", got)
+	}
+}
+
 func TestSettleRankTieUsesLastScoreThenCreatedAt(t *testing.T) {
 	in := baseInput()
-	in.Targets[10] = Target{ID: 10, AttackPoints: 0, DefensePoints: 10}
+	in.Targets[10] = Target{ID: 10, AttackPoints: 0, DefensePoints: 10, DefensePointsSet: true}
 	in.Checks[100] = Check{GameboxID: 100, Status: "ok", CheckedAt: in.RoundEndedAt.Add(-2 * time.Second)}
 	in.Checks[200] = Check{GameboxID: 200, Status: "ok", CheckedAt: in.RoundEndedAt.Add(-time.Second)}
 	res := Settle(in)

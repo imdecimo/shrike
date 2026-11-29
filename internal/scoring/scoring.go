@@ -15,10 +15,13 @@ type Team struct {
 }
 
 // Target is a challenge target and the points it awards.
+// DefensePointsSet distinguishes an explicit 0 from an unset value that
+// should fall back to Input.DefensePoints.
 type Target struct {
-	ID            int64
-	AttackPoints  int
-	DefensePoints int
+	ID               int64
+	AttackPoints     int
+	DefensePoints    int
+	DefensePointsSet bool
 }
 
 // Gamebox is a running instance of a target owned by a team.
@@ -106,9 +109,9 @@ func Settle(in Input) Result {
 		target := in.Targets[gb.TargetID]
 		check, ok := in.Checks[gb.ID]
 		if ok && check.Status == "ok" {
-			pts := target.DefensePoints
-			if pts == 0 {
-				pts = in.DefensePoints
+			pts := in.DefensePoints
+			if target.DefensePointsSet {
+				pts = target.DefensePoints
 			}
 			ts.Defense += pts
 			ts.touch(check.CheckedAt)

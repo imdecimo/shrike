@@ -62,3 +62,9 @@ SELECT count(*) FROM jobs
 WHERE status='pending' AND kind=sqlc.arg(kind)
   AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint
   AND (payload->>'round_id')::bigint = sqlc.arg(round_id)::bigint;
+
+-- name: CountPendingStartJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='round.start'
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint
+  AND (payload->>'seq')::int = sqlc.arg(seq)::int;
