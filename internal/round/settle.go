@@ -84,6 +84,14 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 func (e *Engine) scheduleNextRound(ctx context.Context, roundRow db.Round) error {
 	return e.inTx(ctx, func(tx pgx.Tx) error {
 		q := db.New(tx)
+		// Lock order matches pause/finish: event row first, then the round row.
+		// Taking them in the opposite order here lets a concurrent pause hold
+		// the event and wait for the round we are updating, so a deadlock retry
+		// could see SetRoundSettling affect 0 rows and strand the round.
+		status, err := q.GetEventStatusForShare(ctx, roundRow.EventID)
+		if err != nil {
+			return err
+		}
 		if roundRow.Status != "settled" {
 			settled, err := q.SetRoundSettled(ctx, roundRow.ID)
 			if err != nil {
@@ -92,12 +100,6 @@ func (e *Engine) scheduleNextRound(ctx context.Context, roundRow db.Round) error
 			if settled == 0 {
 				return nil
 			}
-		}
-		// Read the status under the share lock so a pause/finish that commits
-		// after the handler's pre-read still prevents the next round.
-		status, err := q.GetEventStatusForShare(ctx, roundRow.EventID)
-		if err != nil {
-			return err
 		}
 		if status != string(event.StatusRunning) {
 			return nil
