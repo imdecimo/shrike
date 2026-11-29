@@ -38,7 +38,8 @@ export function EventLivePage() {
   const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
   const id = Number(eventId)
   const role = useEventRole(id)
-  const canWrite = role.role === 'platform_admin' || role.role === 'admin'
+  const canOperate = role.role !== 'none'
+  const canAdmin = role.role === 'platform_admin' || role.role === 'admin'
   const [state, dispatch] = useReducer(applyMessage, initialScreenState)
 
   const overview = useQuery({
@@ -101,10 +102,12 @@ export function EventLivePage() {
           <p className="mt-1 text-sm text-slate-400">
             赛事 #{id}
             {data ? ` · ${eventStatusLabel(data.event_status)}` : ''}
-            {!canWrite ? ' · 只读（裁判）' : ''}
+            {role.role === 'referee' ? ' · 裁判' : canAdmin ? ' · 管理员' : ''}
           </p>
         </div>
-        {!canWrite ? <Badge variant="warning">只读</Badge> : null}
+        {canOperate ? (
+          <Badge variant="warning">{role.role === 'referee' ? '裁判' : '管理员'}</Badge>
+        ) : null}
       </header>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -129,7 +132,7 @@ export function EventLivePage() {
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>实例矩阵</CardTitle>
-          {canWrite ? (
+          {canOperate ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
                 {reconcile.isPending ? '对账中…' : '对账'}
@@ -147,7 +150,7 @@ export function EventLivePage() {
               return live ? { ...box, status: live.status } : box
             })}
             checks={state.checks}
-            canWrite={canWrite}
+            canWrite={canOperate}
             pendingId={reset.isPending ? reset.variables ?? null : null}
             onReset={handleReset}
           />

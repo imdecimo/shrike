@@ -83,6 +83,7 @@ describe('EventLivePage', () => {
     renderPage()
     expect(await screen.findByText('5 / 6')).toBeInTheDocument()
     expect(screen.getByText(/· 进行中/)).toBeInTheDocument()
+    expect(screen.getByText('管理员')).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument()
     await waitFor(() => expect(realtime.handler).not.toBeNull())
@@ -98,15 +99,12 @@ describe('EventLivePage', () => {
     await waitFor(() => expect(screen.getByText(/第 3 回合/)).toBeInTheDocument())
   })
 
-  it('blocks non-staff and marks referees read-only', async () => {
-    auth.role = 'none'
-    const first = renderPage()
-    expect(await screen.findByText('无权访问')).toBeInTheDocument()
-    first.unmount()
-
+  it('lets referees operate the console with a role badge', async () => {
     auth.role = 'referee'
     renderPage()
-    expect(await screen.findByText(/只读（裁判）/)).toBeInTheDocument()
+    expect(await screen.findByText(/· 裁判/)).toBeInTheDocument()
+    expect(screen.getByText('裁判')).toBeInTheDocument()
+    expect(screen.queryByText(/只读/)).toBeNull()
   })
 
   it('leaves overview polling and the socket closed for non-staff', async () => {
