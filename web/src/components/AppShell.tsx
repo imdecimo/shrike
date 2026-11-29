@@ -23,6 +23,12 @@ export function Root() {
             <Link to="/admin/events" className={navLinkClass}>
               赛事
             </Link>
+            <Link to="/play" className={navLinkClass}>
+              我的比赛
+            </Link>
+            <Link to="/play/team" className={navLinkClass}>
+              我的队伍
+            </Link>
           </nav>
         </div>
       </header>

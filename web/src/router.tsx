@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage'
 import { EventDetailPage } from './pages/admin/EventDetailPage'
 import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
+import { PlayPage } from './pages/play/PlayPage'
 import { PlayTeamPage } from './pages/play/PlayTeamPage'
 import { ScreenPage } from './pages/screen/ScreenPage'
 import { SetupPage } from './pages/SetupPage'
@@ -36,7 +37,10 @@ function HomeRedirect() {
   if (status.data?.needs_setup) {
     return <Navigate to="/setup" />
   }
-  return <Navigate to={me.data ? '/admin' : '/login'} />
+  if (!me.data) {
+    return <Navigate to="/login" />
+  }
+  return me.data.user.role === 'platform_admin' ? <Navigate to="/admin" /> : <Navigate to="/play" />
 }
 
 const indexRoute = createRoute({
@@ -81,6 +85,12 @@ const screenRoute = createRoute({
   component: ScreenPage,
 })
 
+const playRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/play',
+  component: PlayPage,
+})
+
 const playTeamRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/play/team',
@@ -96,6 +106,7 @@ export const router = createRouter({
     adminEventsRoute,
     adminEventDetailRoute,
     screenRoute,
+    playRoute,
     playTeamRoute,
   ]),
 })
