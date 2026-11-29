@@ -210,7 +210,15 @@ func (h *Handlers) recomputeRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("recompute failed", "event_id", id, "seq", seq, "error", err)
+		// Rounds before the failing one are already committed: record the
+		// partial cascade so the audit log explains the half-updated board.
+		if report.Rounds > 0 {
+			su, _ := sessionFrom(r.Context())
+			h.auditEvent(r, &su.UserID, id, "round.recomputed_partial", map[string]any{
+				"from_seq": seq, "rounds": report.Rounds,
+			})
+		}
+		h.log.Error("recompute failed", "event_id", id, "seq", seq, "rounds", report.Rounds, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
@@ -265,8 +273,33 @@ func (h *Handlers) scoreAdjustment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_round", "回合不属于该赛事")
 		return
 	}
+	roundID := roundRow.ID
+	if h.gameboxes == nil {
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	// Serialise with settle: otherwise an adjustment can land between
+	// computeRound reading adjustments and SetRoundSettled, and never reach the
+	// snapshot. The round status is re-read under the lock for the same reason.
+	unlock, err := h.gameboxes.AcquireEventLock(r.Context(), ev.ID)
+	if err != nil {
+		h.log.Error("lock event for adjustment failed", "event_id", ev.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	defer unlock()
+	roundRow, err = h.q.GetRound(r.Context(), roundID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			h.log.Error("reload round for adjustment failed", "round_id", roundID, "error", err)
+			writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_round", "回合不属于该赛事")
+		return
+	}
 	adj, err := h.q.CreateScoreAdjustment(r.Context(), db.CreateScoreAdjustmentParams{
-		EventID: ev.ID, TeamID: team.ID, RoundID: roundRow.ID,
+		EventID: ev.ID, TeamID: team.ID, RoundID: roundID,
 		Points: req.Points, Reason: req.Reason,
 		CreatedBy: pgtype.Int8{Int64: su.UserID, Valid: true},
 	})
@@ -276,7 +309,7 @@ func (h *Handlers) scoreAdjustment(w http.ResponseWriter, r *http.Request) {
 	}
 	recomputeRequired := roundRow.Status == "settled"
 	h.auditEvent(r, &su.UserID, ev.ID, "score.adjusted", map[string]any{
-		"team_id": team.ID, "round_id": roundRow.ID, "points": req.Points, "reason": req.Reason,
+		"team_id": team.ID, "round_id": roundID, "points": req.Points, "reason": req.Reason,
 	})
 	view := scoreAdjustmentView{
 		ID: adj.ID, EventID: adj.EventID, TeamID: adj.TeamID, RoundID: adj.RoundID,

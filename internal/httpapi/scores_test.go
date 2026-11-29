@@ -334,6 +334,25 @@ func TestRecomputeEndpoint(t *testing.T) {
 	}
 }
 
+func TestRecomputeOnPausedEvent(t *testing.T) {
+	e := newScoresEnv(t)
+	if _, err := e.pool.Exec(context.Background(),
+		`UPDATE events SET status='paused' WHERE id=$1`, e.eventID); err != nil {
+		t.Fatalf("pause event: %v", err)
+	}
+	path := "/api/admin/events/" + strconv.FormatInt(e.eventID, 10) + "/rounds/1/recompute"
+	rec := postJSONCSRF(t, e.h, path, e.adminToken, e.adminCSRF, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("paused recompute = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if count := auditCount(t, e, "round.recomputed"); count != 1 {
+		t.Fatalf("round.recomputed audit rows = %d, want 1", count)
+	}
+	if count := auditCount(t, e, "round.recomputed_partial"); count != 0 {
+		t.Fatalf("round.recomputed_partial audit rows = %d, want 0", count)
+	}
+}
+
 func TestAdminRounds(t *testing.T) {
 	e := newScoresEnv(t)
 	path := "/api/admin/events/" + strconv.FormatInt(e.eventID, 10) + "/rounds"
