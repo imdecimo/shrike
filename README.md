@@ -281,6 +281,42 @@ GET  /api/events/{id}/scores/history
 
 当前 UI 覆盖 M1 的配置与预检闭环：游戏实例矩阵 UI 尚未接入（M2 后端已提供 API）；回合、比分与 Flag 下发的后端接口已由 M3 提供（见上文“M3 回合、Flag 与计分”），页面与实时榜单仍随 M4 提供。
 
+## M4 实时与大屏（Plan 4A）
+
+M4 在 M3 的回合与计分之上加入实时事件流和大屏：每个赛事一个进程内 hub，WebSocket 按主题推送快照与增量事件；`/screen?token=…` 用赛事凭证只读展示比赛现场。
+
+### WebSocket
+
+- 接口：`GET /api/ws?event_id=&topics=scoreboard,gameboxes,submissions,bulletins,round&since=&token=`；`topics` 省略时默认订阅 `scoreboard,round,submissions,bulletins`。
+- 每赛事全局递增 `seq`；连接后先发全量 `snapshot`，`since` 仍在环形缓冲内则补发 `seq > since` 的事件，`since` 早于缓冲或大于当前 `seq` 时退回快照。
+- 生产环形缓冲 512 条事件，每个订阅者 64 条发送缓冲；写不进去的慢订阅者会被断开，客户端重连后按 `since` 追平或重新收到快照。
+- 鉴权：登录会话（赛事 Staff 或本赛事选手）或 `token=<events.screen_token>`；`gameboxes` 只对 Staff 与大屏凭证开放，选手订阅时会移除该主题，只订阅它则返回 403；禁用账号返回 403。
+- 前端 `web/src/lib/realtime.ts` 断线后指数退避重连，并带上最后收到的 `seq` 作为 `since`。
+
+### 大屏
+
+- `/screen?token=<events.screen_token>` 为独立只读布局：排行榜、积分曲线、回合时钟、SLA 矩阵、攻击流水与公告轮播。
+- `GET /api/screen/:token` 校验凭证并返回赛事元数据（id、名称、状态、回合计时、主题列表），不返回凭证本身、Flag 等敏感字段。
+- 匿名观众使用大屏凭证访问：凭证在 URL 中明文传递，任何拿到该 URL 的人都能看到这个赛事的实时数据，因此它只是访问凭证、不是严格的访问控制；当前版本没有重新生成入口，凭证在创建赛事时生成，可由赛事管理员从赛事详情接口获取。
+- 有意偏差：大屏积分曲线使用原生 SVG，不引入 ECharts；规格中的 ECharts 仅作为可视化参考。
+
+### 公告
+
+- `GET /api/events/:id/bulletins` 只返回已发布公告；管理端 `/api/admin/events/:id/bulletins` 支持草稿、发布、更新与删除，变更通过 `bulletins` 主题实时广播。
+
+### 临时榜
+
+- 最新已结算累计分 + 本回合攻击分 + 本回合调整分；`fixed` 每次提交计目标分，`split` 按被攻陷靶机去重队伍均分、余数给最早提交。
+
+### 运维总览
+
+- `GET /api/admin/events/:id/overview` 返回 gamebox/check 状态计数、当前回合与最近一分钟提交数。
+
+### 运行边界（Plan 4A）
+
+- 单实例内存 hub（无 Redis）；多实例部署不在 v1 范围。
+- 选手端完整 UI 与管理端实时运维台在 Plan 4B；反作弊、导出、压测与演练验收在 Plan 5。
+
 ## 检查
 
 ```bash

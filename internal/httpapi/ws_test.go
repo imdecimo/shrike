@@ -93,6 +93,40 @@ func TestWSReplaysSince(t *testing.T) {
 	}
 }
 
+func TestWSReconnectReplaysMissedEvents(t *testing.T) {
+	_, _, hub, h, eventID, token := newWSEnv(t)
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=round"
+	conn := dialWS(t, h, path, token)
+	if msg := readWS(t, conn); msg.Type != "snapshot" {
+		t.Fatalf("first frame = %+v", msg)
+	}
+	hub.Publish(eventID, "round", "first")
+	first := readWS(t, conn)
+	if first.Type != "event" || first.Data != "first" {
+		t.Fatalf("live frame = %+v", first)
+	}
+	_ = conn.Close()
+
+	hub.Publish(eventID, "round", "missed")
+	conn2 := dialWS(t, h, path+"&since="+strconv.FormatUint(first.Seq, 10), token)
+	msg := readWS(t, conn2)
+	if msg.Type != "event" || msg.Data != "missed" || msg.Seq <= first.Seq {
+		t.Fatalf("replayed frame = %+v", msg)
+	}
+}
+
+func TestWSStaleSinceFallsBackToSnapshot(t *testing.T) {
+	_, _, hub, h, eventID, token := newWSEnv(t) // ring size 64
+	for i := 0; i < 100; i++ {
+		hub.Publish(eventID, "round", i)
+	}
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=round&since=1"
+	conn := dialWS(t, h, path, token)
+	if msg := readWS(t, conn); msg.Type != "snapshot" || msg.Topic != "round" {
+		t.Fatalf("stale since frame = %+v", msg)
+	}
+}
+
 func TestWSScreenToken(t *testing.T) {
 	_, _, _, h, eventID, _ := newWSEnv(t)
 	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard&token=screen-ws"
@@ -100,6 +134,15 @@ func TestWSScreenToken(t *testing.T) {
 	msg := readWS(t, conn)
 	if msg.Type != "snapshot" || msg.Topic != "scoreboard" {
 		t.Fatalf("screen frame = %+v", msg)
+	}
+}
+
+func TestWSScreenTokenCanSubscribeGameboxes(t *testing.T) {
+	_, _, _, h, eventID, _ := newWSEnv(t)
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=gameboxes&token=screen-ws"
+	conn := dialWS(t, h, path, "")
+	if msg := readWS(t, conn); msg.Type != "snapshot" || msg.Topic != "gameboxes" {
+		t.Fatalf("screen gameboxes frame = %+v", msg)
 	}
 }
 
