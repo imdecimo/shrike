@@ -165,3 +165,47 @@ export type RealtimeMessage = {
   data: unknown
   at: string
 }
+
+export type PlayerEvent = {
+  id: number
+  name: string
+  description: string
+  status: EventStatus
+  registration_mode: 'closed' | 'invite' | 'open_approval'
+  start_at: string | null
+  end_at: string | null
+  round_duration_seconds: number
+  rules: EventRules
+  flag_format: string
+}
+
+export type MyGamebox = {
+  id: number
+  target_name: string
+  host_port?: number
+  status: string
+  flag?: string
+}
+
+export type MySubmission = {
+  id: number
+  round_seq: number
+  target_name: string
+  victim_team_name: string
+  is_valid: boolean
+  reason: string
+  points: number
+  created_at: string
+}
+
+export type SubmitResult = { accepted: boolean; points: number; round_seq: number }
+
+export type BatchSubmissionResult = {
+  accepted: boolean
+  points: number
+  round_seq: number
+  code?: string
+  message?: string
+}
+
+export type ResetResult = { gamebox_id: number; host_port: number; port_changed: boolean }
