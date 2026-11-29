@@ -52,6 +52,16 @@ func (q *Queries) CreateRound(ctx context.Context, arg CreateRoundParams) (Round
 	return i, err
 }
 
+const endRoundNow = `-- name: EndRoundNow :exec
+UPDATE rounds SET ended_at=now(), paused_at=NULL, updated_at=now()
+WHERE id=$1 AND status='running'
+`
+
+func (q *Queries) EndRoundNow(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, endRoundNow, id)
+	return err
+}
+
 const getPausedRoundForUpdate = `-- name: GetPausedRoundForUpdate :one
 SELECT id, event_id, seq, status, planned_start_at, started_at, ended_at, paused_at, created_at, updated_at FROM rounds
 WHERE event_id=$1 AND status='running' AND paused_at IS NOT NULL

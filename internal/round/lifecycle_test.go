@@ -68,10 +68,11 @@ func TestFinishTxEnqueuesImmediateSettle(t *testing.T) {
 		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
 	})
 	if _, err := env.pool.Exec(ctx,
-		`UPDATE rounds SET status='running', started_at=now(), ended_at=now()+interval '5 minutes' WHERE id=$1`,
+		`UPDATE rounds SET status='running', started_at=now(), ended_at=now()+interval '5 minutes', paused_at=now() WHERE id=$1`,
 		roundRow.ID); err != nil {
 		t.Fatalf("start round: %v", err)
 	}
+	before := time.Now()
 	tx, _ := env.pool.Begin(ctx)
 	if err := FinishTx(ctx, tx, eventID); err != nil {
 		t.Fatalf("FinishTx: %v", err)
@@ -85,5 +86,19 @@ func TestFinishTxEnqueuesImmediateSettle(t *testing.T) {
 	}
 	if runAt.After(time.Now().Add(5 * time.Second)) {
 		t.Fatalf("finish settle run_at = %v, want immediate", runAt)
+	}
+	var (
+		endedAt  time.Time
+		pausedAt pgtype.Timestamptz
+	)
+	if err := env.pool.QueryRow(ctx,
+		`SELECT ended_at, paused_at FROM rounds WHERE id=$1`, roundRow.ID).Scan(&endedAt, &pausedAt); err != nil {
+		t.Fatalf("load round: %v", err)
+	}
+	if endedAt.After(before.Add(5*time.Second)) || endedAt.Before(before.Add(-5*time.Second)) {
+		t.Fatalf("finish ended_at = %v, want now", endedAt)
+	}
+	if pausedAt.Valid {
+		t.Fatalf("finish did not clear paused_at")
 	}
 }

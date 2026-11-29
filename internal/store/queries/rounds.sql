@@ -61,6 +61,10 @@ SET ended_at = COALESCE(ended_at, now()) + (now() - paused_at), paused_at=NULL, 
 WHERE id=$1 AND status='running' AND paused_at IS NOT NULL
 RETURNING *;
 
+-- name: EndRoundNow :exec
+UPDATE rounds SET ended_at=now(), paused_at=NULL, updated_at=now()
+WHERE id=$1 AND status='running';
+
 -- name: AbortRound :exec
 UPDATE rounds SET status='aborted', updated_at=now()
 WHERE id=$1 AND status IN ('scheduled','running','settling');

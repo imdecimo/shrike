@@ -57,6 +57,9 @@ func FinishTx(ctx context.Context, tx pgx.Tx, eventID int64) error {
 	if err != nil {
 		return err
 	}
+	if err := q.EndRoundNow(ctx, roundRow.ID); err != nil {
+		return err
+	}
 	if _, err := q.CancelPendingJobsForEventKind(ctx, db.CancelPendingJobsForEventKindParams{
 		Kind: JobKindRoundSettle, EventID: eventID,
 	}); err != nil {
