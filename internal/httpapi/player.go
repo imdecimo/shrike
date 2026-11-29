@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -70,13 +71,26 @@ func (h *Handlers) submitFlag(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 	default:
 		h.publishSubmission(r.Context(), ev.ID, res.SubmissionID)
-		if h.hub != nil {
-			if snapshot, err := h.scoreboardSnapshot(r.Context(), ev.ID); err == nil {
-				h.hub.Publish(ev.ID, "scoreboard", snapshot)
-			}
-		}
+		h.publishLiveScoreboard(r.Context(), ev.ID)
 		writeJSON(w, http.StatusCreated, res)
 	}
+}
+
+// publishLiveScoreboard pushes an incremental scoreboard frame after an
+// accepted submission. History is dropped: the reducer ignores it on event
+// frames, and a round that flipped to settling between accept and publish has
+// no running round to report, which would otherwise add a round_seq:0 point to
+// the client's curve.
+func (h *Handlers) publishLiveScoreboard(ctx context.Context, eventID int64) {
+	if h.hub == nil {
+		return
+	}
+	snapshot, err := h.scoreboardSnapshot(ctx, eventID)
+	if err != nil || snapshot.RoundSeq == 0 {
+		return
+	}
+	snapshot.History = nil
+	h.hub.Publish(eventID, "scoreboard", snapshot)
 }
 
 // currentEvent is public: it exposes schedule and rules, but never screen_token.

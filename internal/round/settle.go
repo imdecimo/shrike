@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,7 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	}
 	e.publishRound(ctx, p.EventID)
 	e.publishScoreboard(ctx, ev, roundRow)
+	e.publishSettledSubmissions(ctx, roundRow)
 	if err := e.scheduleNextRound(ctx, roundRow); err != nil {
 		return err
 	}
@@ -140,7 +142,38 @@ func (e *Engine) publishScoreboard(ctx context.Context, ev db.Event, roundRow db
 			Attack: row.AttackPoints, Total: row.CumulativeTotal, Rank: row.Rank,
 		})
 	}
+	// ListLatestSnapshots orders by team_id; the big screen renders payload
+	// order verbatim, so the frame must be ordered by rank.
+	sort.Slice(out.Scores, func(i, j int) bool {
+		if out.Scores[i].Rank != out.Scores[j].Rank {
+			return out.Scores[i].Rank < out.Scores[j].Rank
+		}
+		return out.Scores[i].TeamID < out.Scores[j].TeamID
+	})
 	e.pub.Publish(ev.ID, "scoreboard", out)
+}
+
+// publishSettledSubmissions re-broadcasts the round's submissions after settle
+// wrote their real points: the accepted-submission frame carried the split-mode
+// placeholder of 0, and the feed would otherwise stay at "+0" until reconnect.
+func (e *Engine) publishSettledSubmissions(ctx context.Context, roundRow db.Round) {
+	if e.pub == nil {
+		return
+	}
+	rows, err := e.q.ListSubmissionViewsByRound(ctx, roundRow.ID)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	out := realtime.Submissions{Submissions: make([]realtime.Submission, 0, len(rows))}
+	for _, row := range rows {
+		out.Submissions = append(out.Submissions, realtime.Submission{
+			ID: row.ID, RoundSeq: row.RoundSeq,
+			SubmitterTeamID: row.SubmitterTeamID, SubmitterTeamName: row.SubmitterTeamName,
+			VictimTeamName: row.VictimTeamName, TargetName: row.TargetName,
+			Points: row.Points, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	e.pub.Publish(roundRow.EventID, "submissions", out)
 }
 
 func (e *Engine) waitForChecks(ctx context.Context, ev db.Event, roundRow db.Round) error {

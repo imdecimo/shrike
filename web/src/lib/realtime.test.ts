@@ -56,6 +56,24 @@ describe('connectRealtime', () => {
     client.close()
   })
 
+  it('adopts a lower snapshot seq after a server restart', () => {
+    vi.useFakeTimers()
+    const received: RealtimeMessage[] = []
+    const client = connectRealtime({
+      url: '/api/ws?event_id=1&topics=round',
+      onMessage: (msg) => received.push(msg),
+      wsFactory: factory,
+    })
+    const first = FakeSocket.instances[0]!
+    first.onopen?.()
+    first.emit({ type: 'snapshot', topic: 'round', seq: 10, data: {}, at: '' })
+    // The server restarted: its seq is now behind what this client had seen.
+    first.emit({ type: 'snapshot', topic: 'round', seq: 3, data: {}, at: '' })
+    first.emit({ type: 'event', topic: 'round', seq: 4, data: {}, at: '' })
+    expect(received.map((msg) => msg.seq)).toEqual([10, 3, 4])
+    client.close()
+  })
+
   it('does not reconnect after close', () => {
     vi.useFakeTimers()
     const client = connectRealtime({

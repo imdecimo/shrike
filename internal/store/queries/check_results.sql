@@ -15,9 +15,6 @@ SELECT count(DISTINCT gamebox_id) FROM check_results WHERE round_id=$1;
 -- name: CountCheckResultsByRoundGamebox :one
 SELECT count(*) FROM check_results WHERE round_id=$1 AND gamebox_id=$2;
 
--- name: CountChecksByStatusForRound :many
-SELECT status, count(*)::int AS count FROM check_results WHERE round_id=$1 GROUP BY status;
-
 -- name: CountLatestChecksByStatusForRound :many
 SELECT status, count(*)::int AS count
 FROM (

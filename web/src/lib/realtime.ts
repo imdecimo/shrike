@@ -56,7 +56,10 @@ export function connectRealtime(options: RealtimeOptions) {
         return
       }
       if (msg.type === 'snapshot') {
-        seq = Math.max(seq, msg.seq)
+        // A snapshot is authoritative: adopt its seq unconditionally so a
+        // client that outlived a server restart does not drop live events
+        // until the restarted server's seq catches up to its old value.
+        seq = msg.seq
       } else if (msg.type === 'event') {
         if (msg.seq <= seq) return
         seq = msg.seq

@@ -216,6 +216,64 @@ func (q *Queries) ListRecentSubmissions(ctx context.Context, eventID int64) ([]L
 	return items, nil
 }
 
+const listSubmissionViewsByRound = `-- name: ListSubmissionViewsByRound :many
+SELECT s.id, s.round_id, r.seq AS round_seq, s.submitter_team_id,
+       t.name AS submitter_team_name, vt.name AS victim_team_name,
+       g.target_id, tg.name AS target_name, s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id=s.round_id
+JOIN teams t ON t.id=s.submitter_team_id
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN teams vt ON vt.id=g.team_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.round_id=$1
+ORDER BY s.created_at, s.id
+`
+
+type ListSubmissionViewsByRoundRow struct {
+	ID                int64              `json:"id"`
+	RoundID           int64              `json:"round_id"`
+	RoundSeq          int32              `json:"round_seq"`
+	SubmitterTeamID   int64              `json:"submitter_team_id"`
+	SubmitterTeamName string             `json:"submitter_team_name"`
+	VictimTeamName    string             `json:"victim_team_name"`
+	TargetID          int64              `json:"target_id"`
+	TargetName        string             `json:"target_name"`
+	Points            int32              `json:"points"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListSubmissionViewsByRound(ctx context.Context, roundID int64) ([]ListSubmissionViewsByRoundRow, error) {
+	rows, err := q.db.Query(ctx, listSubmissionViewsByRound, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubmissionViewsByRoundRow
+	for rows.Next() {
+		var i ListSubmissionViewsByRoundRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoundID,
+			&i.RoundSeq,
+			&i.SubmitterTeamID,
+			&i.SubmitterTeamName,
+			&i.VictimTeamName,
+			&i.TargetID,
+			&i.TargetName,
+			&i.Points,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubmissionsForTeam = `-- name: ListSubmissionsForTeam :many
 SELECT s.id, s.round_id, r.seq AS round_seq, s.victim_gamebox_id,
        tg.name AS target_name, t.name AS victim_team_name,

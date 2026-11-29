@@ -234,6 +234,65 @@ func TestLiveScoreHistoryCappedToLatestRounds(t *testing.T) {
 	}
 }
 
+func TestPublishLiveScoreboardOmitsHistory(t *testing.T) {
+	env := newLiveEnv(t, `{"attack_mode":"fixed"}`, 100)
+	ctx := context.Background()
+	hub := realtime.New(8, 4)
+	env.h.hub = hub
+	sub, _, _, err := hub.Subscribe(ctx, env.eventID, []string{"scoreboard"}, 0)
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	env.h.publishLiveScoreboard(ctx, env.eventID)
+
+	select {
+	case ev := <-sub.Events():
+		board, ok := ev.Data.(realtime.Scoreboard)
+		if !ok {
+			t.Fatalf("frame data type = %T", ev.Data)
+		}
+		if board.RoundSeq == 0 {
+			t.Fatalf("round_seq = 0, want the running round")
+		}
+		if len(board.History) != 0 {
+			t.Fatalf("history = %+v, want none on a live frame", board.History)
+		}
+		if len(board.Scores) == 0 {
+			t.Fatalf("scores empty")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no scoreboard frame published")
+	}
+}
+
+// Between accept and publish the round can flip to settling; the snapshot then
+// has no running round and must not reach clients as a round_seq 0 point.
+func TestPublishLiveScoreboardSkipsWithoutRunningRound(t *testing.T) {
+	env := newLiveEnv(t, `{"attack_mode":"fixed"}`, 100)
+	ctx := context.Background()
+	if _, err := env.h.pool.Exec(ctx,
+		`UPDATE rounds SET status='settled' WHERE event_id=$1 AND status='running'`, env.eventID); err != nil {
+		t.Fatalf("settle running round: %v", err)
+	}
+	hub := realtime.New(8, 4)
+	env.h.hub = hub
+	sub, _, _, err := hub.Subscribe(ctx, env.eventID, []string{"scoreboard"}, 0)
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	env.h.publishLiveScoreboard(ctx, env.eventID)
+
+	select {
+	case ev := <-sub.Events():
+		t.Fatalf("unexpected scoreboard frame: %+v", ev.Data)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestGameboxesSnapshotIncludesCurrentRoundChecks(t *testing.T) {
 	pool := storetest.NewDB(t)
 	q := db.New(pool)
