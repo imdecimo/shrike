@@ -201,7 +201,7 @@ CREATE TABLE rounds (
     UNIQUE (event_id, seq)
 );
 CREATE INDEX rounds_event_status_idx ON rounds (event_id, status);
-CREATE INDEX rounds_event_seq_idx ON rounds (event_id, seq);
+CREATE UNIQUE INDEX rounds_active_unique ON rounds (event_id) WHERE status IN ('running','settling');
 
 CREATE TABLE check_results (
     id          BIGSERIAL PRIMARY KEY,
@@ -337,12 +337,12 @@ WHERE id=$1 AND status='scheduled';
 UPDATE rounds SET status='settling', updated_at=now()
 WHERE id=$1 AND status IN ('running','settling');
 
--- name: SetRoundSettled :exec
+-- name: SetRoundSettled :execrows
 UPDATE rounds
 SET status='settled', ended_at=COALESCE(ended_at, now()), updated_at=now()
-WHERE id=$1;
+WHERE id=$1 AND status IN ('running','settling');
 
--- name: PauseRound :exec
+-- name: PauseRound :execrows
 UPDATE rounds SET paused_at=now(), updated_at=now()
 WHERE id=$1 AND status='running' AND paused_at IS NULL;
 
@@ -2391,7 +2391,7 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	if err := e.persistSnapshots(ctx, roundRow, result); err != nil {
 		return err
 	}
-	if err := e.q.SetRoundSettled(ctx, roundRow.ID); err != nil {
+	if _, err := e.q.SetRoundSettled(ctx, roundRow.ID); err != nil {
 		return err
 	}
 	current, err := e.q.GetEvent(ctx, p.EventID)
@@ -4126,7 +4126,7 @@ func PauseTx(ctx context.Context, tx pgx.Tx, eventID int64) error {
 	if err != nil {
 		return err
 	}
-	if err := q.PauseRound(ctx, roundRow.ID); err != nil {
+	if _, err := q.PauseRound(ctx, roundRow.ID); err != nil {
 		return err
 	}
 	_, err = q.CancelPendingJobsForEventKind(ctx, db.CancelPendingJobsForEventKindParams{
