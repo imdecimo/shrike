@@ -118,3 +118,70 @@ func TestWSRejectsNoAuthAndBadTopic(t *testing.T) {
 		t.Fatalf("bad topic dial = %v status %v", err, resp)
 	}
 }
+
+func dialWSStatus(t *testing.T, h http.Handler, path, cookie string) int {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	header := http.Header{}
+	if cookie != "" {
+		header.Set("Cookie", sessionCookieName+"="+cookie)
+	}
+	conn, resp, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+path, header)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("dial %s unexpectedly succeeded", path)
+	}
+	if resp == nil {
+		t.Fatalf("dial %s: no response (%v)", path, err)
+	}
+	return resp.StatusCode
+}
+
+func TestWSTeamGameboxesForbidden(t *testing.T) {
+	pool, q, _, h, eventID, _ := newWSEnv(t)
+	ctx := context.Background()
+	var teamID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO teams (event_id,name,invite_code,status) VALUES ($1,'Blue','inv-ws-team','approved') RETURNING id`,
+		eventID).Scan(&teamID); err != nil {
+		t.Fatalf("insert team: %v", err)
+	}
+	token, _, userID := newTestUserSession(t, pool, q, "blue", "user")
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO team_members (team_id,user_id,event_id,role) VALUES ($1,$2,$3,'captain')`,
+		teamID, userID, eventID); err != nil {
+		t.Fatalf("insert member: %v", err)
+	}
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=gameboxes"
+	if status := dialWSStatus(t, h, path, token); status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
+}
+
+func TestWSDisabledAccountForbidden(t *testing.T) {
+	pool, _, _, h, eventID, token := newWSEnv(t)
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE users SET disabled = true WHERE username = 'root'`); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard"
+	if status := dialWSStatus(t, h, path, token); status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
+}
+
+func TestScreenTokenNoLeak(t *testing.T) {
+	_, _, _, h, _, _ := newWSEnv(t)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screen/screen-ws", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := strings.ToLower(rec.Body.String())
+	for _, banned := range []string{"screen_token", "flag", "screen-ws"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("screen body contains %q: %s", banned, rec.Body.String())
+		}
+	}
+}

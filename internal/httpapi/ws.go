@@ -78,6 +78,10 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
 			return
 		}
+		if su.Disabled {
+			writeError(w, http.StatusForbidden, "account_disabled", "账号已被禁用")
+			return
+		}
 		role := h.eventRole(r.Context(), eventID, su.UserID, su.Role)
 		if role == eventRoleNone {
 			if _, err := h.q.GetTeamForUser(r.Context(), db.GetTeamForUserParams{EventID: eventID, UserID: su.UserID}); err != nil {
@@ -115,7 +119,9 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				_ = conn.Close()
@@ -162,7 +168,11 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ticker.C:
-			_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+				return
+			}
+		case <-done:
+			return
 		case <-r.Context().Done():
 			return
 		}
