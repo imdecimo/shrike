@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/decimo/shrike/internal/checker"
@@ -80,6 +81,10 @@ func (e *Engine) HandleCheckJob(ctx context.Context, payload json.RawMessage) er
 			TargetName: detail.Target.Name, Round: int(roundRow.Seq),
 			Flag: flagPlain, Timeout: e.checkTimeout,
 		})
+		if flagPlain != "" {
+			last.Stderr = strings.ReplaceAll(last.Stderr, flagPlain, "[REDACTED]")
+			last.Message = strings.ReplaceAll(last.Message, flagPlain, "[REDACTED]")
+		}
 		if last.Stderr != "" {
 			e.log.Warn("checker stderr", "gamebox_id", p.GameboxID, "round", roundRow.Seq, "stderr", last.Stderr)
 		}
