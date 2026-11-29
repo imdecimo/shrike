@@ -226,3 +226,16 @@ CREATE TABLE score_adjustments (
     created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE bulletins (
+    id           BIGSERIAL PRIMARY KEY,
+    event_id     BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    title        TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    severity     TEXT NOT NULL DEFAULT 'info'
+        CHECK (severity IN ('info','warning','critical')),
+    published_at TIMESTAMPTZ,
+    created_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

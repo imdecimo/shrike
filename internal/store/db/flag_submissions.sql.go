@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countSubmissionsSince = `-- name: CountSubmissionsSince :one
+SELECT count(*) FROM flag_submissions
+WHERE event_id=$1 AND is_valid AND created_at >= $2
+`
+
+type CountSubmissionsSinceParams struct {
+	EventID   int64              `json:"event_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) CountSubmissionsSince(ctx context.Context, arg CountSubmissionsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSubmissionsSince, arg.EventID, arg.CreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getGameboxByFlagHash = `-- name: GetGameboxByFlagHash :one
 SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes
 WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3
@@ -83,6 +100,65 @@ func (q *Queries) InsertFlagSubmission(ctx context.Context, arg InsertFlagSubmis
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listRecentSubmissions = `-- name: ListRecentSubmissions :many
+SELECT s.id, s.round_id, r.seq AS round_seq, s.submitter_team_id,
+       t.name AS submitter_team_name, vt.name AS victim_team_name,
+       g.target_id, tg.name AS target_name, s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id=s.round_id
+JOIN teams t ON t.id=s.submitter_team_id
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN teams vt ON vt.id=g.team_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.event_id=$1 AND s.is_valid
+ORDER BY s.created_at DESC
+LIMIT 50
+`
+
+type ListRecentSubmissionsRow struct {
+	ID                int64              `json:"id"`
+	RoundID           int64              `json:"round_id"`
+	RoundSeq          int32              `json:"round_seq"`
+	SubmitterTeamID   int64              `json:"submitter_team_id"`
+	SubmitterTeamName string             `json:"submitter_team_name"`
+	VictimTeamName    string             `json:"victim_team_name"`
+	TargetID          int64              `json:"target_id"`
+	TargetName        string             `json:"target_name"`
+	Points            int32              `json:"points"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListRecentSubmissions(ctx context.Context, eventID int64) ([]ListRecentSubmissionsRow, error) {
+	rows, err := q.db.Query(ctx, listRecentSubmissions, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentSubmissionsRow
+	for rows.Next() {
+		var i ListRecentSubmissionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoundID,
+			&i.RoundSeq,
+			&i.SubmitterTeamID,
+			&i.SubmitterTeamName,
+			&i.VictimTeamName,
+			&i.TargetID,
+			&i.TargetName,
+			&i.Points,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSubmissionsForTeam = `-- name: ListSubmissionsForTeam :many
@@ -173,6 +249,65 @@ func (q *Queries) ListValidSubmissionsByRound(ctx context.Context, roundID int64
 			&i.Reason,
 			&i.Points,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listValidSubmissionsWithTarget = `-- name: ListValidSubmissionsWithTarget :many
+SELECT s.id, s.event_id, s.round_id, s.submitter_team_id, s.victim_gamebox_id, s.flag_hash, s.is_valid, s.reason, s.points, s.created_at, g.target_id, tg.name AS target_name, tg.attack_points
+FROM flag_submissions s
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.round_id=$1 AND s.is_valid
+ORDER BY s.created_at, s.id
+`
+
+type ListValidSubmissionsWithTargetRow struct {
+	ID              int64              `json:"id"`
+	EventID         int64              `json:"event_id"`
+	RoundID         int64              `json:"round_id"`
+	SubmitterTeamID int64              `json:"submitter_team_id"`
+	VictimGameboxID int64              `json:"victim_gamebox_id"`
+	FlagHash        []byte             `json:"flag_hash"`
+	IsValid         bool               `json:"is_valid"`
+	Reason          string             `json:"reason"`
+	Points          int32              `json:"points"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	TargetID        int64              `json:"target_id"`
+	TargetName      string             `json:"target_name"`
+	AttackPoints    int32              `json:"attack_points"`
+}
+
+func (q *Queries) ListValidSubmissionsWithTarget(ctx context.Context, roundID int64) ([]ListValidSubmissionsWithTargetRow, error) {
+	rows, err := q.db.Query(ctx, listValidSubmissionsWithTarget, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListValidSubmissionsWithTargetRow
+	for rows.Next() {
+		var i ListValidSubmissionsWithTargetRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.RoundID,
+			&i.SubmitterTeamID,
+			&i.VictimGameboxID,
+			&i.FlagHash,
+			&i.IsValid,
+			&i.Reason,
+			&i.Points,
+			&i.CreatedAt,
+			&i.TargetID,
+			&i.TargetName,
+			&i.AttackPoints,
 		); err != nil {
 			return nil, err
 		}

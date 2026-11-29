@@ -72,3 +72,6 @@ JOIN targets tg ON tg.id=g.target_id
 JOIN teams t ON t.id=g.team_id
 WHERE g.event_id=$1 AND g.team_id=$2 AND g.status <> 'removed'
 ORDER BY tg.order_index, tg.id;
+
+-- name: CountGameboxesByStatus :many
+SELECT status, count(*)::int AS count FROM gameboxes WHERE event_id=$1 GROUP BY status;

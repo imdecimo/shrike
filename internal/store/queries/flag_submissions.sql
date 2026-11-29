@@ -28,3 +28,29 @@ JOIN targets tg ON tg.id=g.target_id
 JOIN teams t ON t.id=g.team_id
 WHERE s.event_id=$1 AND s.submitter_team_id=$2
 ORDER BY s.created_at DESC;
+
+-- name: ListValidSubmissionsWithTarget :many
+SELECT s.*, g.target_id, tg.name AS target_name, tg.attack_points
+FROM flag_submissions s
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.round_id=$1 AND s.is_valid
+ORDER BY s.created_at, s.id;
+
+-- name: CountSubmissionsSince :one
+SELECT count(*) FROM flag_submissions
+WHERE event_id=$1 AND is_valid AND created_at >= $2;
+
+-- name: ListRecentSubmissions :many
+SELECT s.id, s.round_id, r.seq AS round_seq, s.submitter_team_id,
+       t.name AS submitter_team_name, vt.name AS victim_team_name,
+       g.target_id, tg.name AS target_name, s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id=s.round_id
+JOIN teams t ON t.id=s.submitter_team_id
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN teams vt ON vt.id=g.team_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.event_id=$1 AND s.is_valid
+ORDER BY s.created_at DESC
+LIMIT 50;

@@ -25,6 +25,35 @@ func (q *Queries) CountCheckResultsByRoundGamebox(ctx context.Context, arg Count
 	return count, err
 }
 
+const countChecksByStatusForRound = `-- name: CountChecksByStatusForRound :many
+SELECT status, count(*)::int AS count FROM check_results WHERE round_id=$1 GROUP BY status
+`
+
+type CountChecksByStatusForRoundRow struct {
+	Status string `json:"status"`
+	Count  int32  `json:"count"`
+}
+
+func (q *Queries) CountChecksByStatusForRound(ctx context.Context, roundID int64) ([]CountChecksByStatusForRoundRow, error) {
+	rows, err := q.db.Query(ctx, countChecksByStatusForRound, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountChecksByStatusForRoundRow
+	for rows.Next() {
+		var i CountChecksByStatusForRoundRow
+		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countLatestCheckResults = `-- name: CountLatestCheckResults :one
 SELECT count(DISTINCT gamebox_id) FROM check_results WHERE round_id=$1
 `

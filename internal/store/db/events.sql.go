@@ -176,6 +176,33 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
 	return i, err
 }
 
+const getEventByScreenToken = `-- name: GetEventByScreenToken :one
+SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events WHERE screen_token=$1
+`
+
+func (q *Queries) GetEventByScreenToken(ctx context.Context, screenToken string) (Event, error) {
+	row := q.db.QueryRow(ctx, getEventByScreenToken, screenToken)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Status,
+		&i.RegistrationMode,
+		&i.StartAt,
+		&i.EndAt,
+		&i.RoundDurationSeconds,
+		&i.Rules,
+		&i.FlagFormat,
+		&i.PublicScoreboard,
+		&i.ScreenToken,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getEventStatusForShare = `-- name: GetEventStatusForShare :one
 SELECT status FROM events WHERE id=$1 FOR SHARE
 `

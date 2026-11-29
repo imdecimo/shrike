@@ -20,6 +20,18 @@ type AuditLog struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type Bulletin struct {
+	ID          int64              `json:"id"`
+	EventID     int64              `json:"event_id"`
+	Title       string             `json:"title"`
+	Body        string             `json:"body"`
+	Severity    string             `json:"severity"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+	CreatedBy   pgtype.Int8        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type CheckResult struct {
 	ID        int64              `json:"id"`
 	RoundID   int64              `json:"round_id"`

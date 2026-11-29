@@ -35,7 +35,7 @@ func NewDB(t *testing.T) *pgxpool.Pool {
 func truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(context.Background(),
-		`TRUNCATE score_adjustments, score_snapshots, flag_submissions, check_results, rounds,
+		`TRUNCATE bulletins, score_adjustments, score_snapshots, flag_submissions, check_results, rounds,
 		         jobs, port_allocations, gameboxes, event_staff, team_members, targets, teams, events,
 		         sessions, audit_logs, users, settings RESTART IDENTITY CASCADE;
 		 INSERT INTO settings (key, value) VALUES ('allow_public_signup', 'true'::jsonb);`)

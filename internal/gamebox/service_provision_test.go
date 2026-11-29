@@ -18,7 +18,7 @@ func seedServiceEvent(t *testing.T, pool *pgxpool.Pool, status string) (eventID,
 	t.Helper()
 	ctx := context.Background()
 	if err := pool.QueryRow(ctx,
-		`INSERT INTO events (name, screen_token, status) VALUES ('m2', 'tok', $1) RETURNING id`,
+		`INSERT INTO events (name, screen_token, status) VALUES ('m2', gen_random_uuid()::text, $1) RETURNING id`,
 		status).Scan(&eventID); err != nil {
 		t.Fatalf("insert event: %v", err)
 	}

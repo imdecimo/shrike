@@ -47,3 +47,6 @@ SELECT * FROM events
 WHERE status IN ('running','paused')
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: GetEventByScreenToken :one
+SELECT * FROM events WHERE screen_token=$1;

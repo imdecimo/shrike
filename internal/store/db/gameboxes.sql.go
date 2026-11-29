@@ -76,6 +76,35 @@ func (q *Queries) CountActiveGameboxesByEvent(ctx context.Context, eventID int64
 	return count, err
 }
 
+const countGameboxesByStatus = `-- name: CountGameboxesByStatus :many
+SELECT status, count(*)::int AS count FROM gameboxes WHERE event_id=$1 GROUP BY status
+`
+
+type CountGameboxesByStatusRow struct {
+	Status string `json:"status"`
+	Count  int32  `json:"count"`
+}
+
+func (q *Queries) CountGameboxesByStatus(ctx context.Context, eventID int64) ([]CountGameboxesByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countGameboxesByStatus, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountGameboxesByStatusRow
+	for rows.Next() {
+		var i CountGameboxesByStatusRow
+		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createGamebox = `-- name: CreateGamebox :one
 INSERT INTO gameboxes (event_id, team_id, target_id, status)
 VALUES ($1, $2, $3, 'pending')
