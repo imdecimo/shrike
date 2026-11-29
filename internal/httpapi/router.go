@@ -15,6 +15,7 @@ import (
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/submission"
@@ -32,10 +33,14 @@ type Deps struct {
 	Submissions *submission.Service
 	Rounds      *round.Engine
 	Flags       *flag.Keyring
+	Hub         *realtime.Hub
 }
 
 func New(deps Deps) http.Handler {
 	h := newHandlers(deps)
+	if deps.Hub != nil {
+		deps.Hub.SetSnapshot(h.snapshot)
+	}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -61,6 +66,9 @@ func New(deps Deps) http.Handler {
 		r.Get("/version", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"version": "m0"})
 		})
+
+		r.Get("/ws", h.ws)
+		r.Get("/screen/{token}", h.screenEvent)
 
 		r.Get("/setup/status", h.setupStatus)
 		r.Post("/setup", h.setup)
@@ -141,6 +149,11 @@ func withRequestTimeouts(next http.Handler) http.Handler {
 	fast := middleware.Timeout(30 * time.Second)(next)
 	long := middleware.Timeout(10 * time.Minute)(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// WebSocket 连接的生命周期由客户端和 ping/pong 管理，不能套请求超时。
+		if r.URL.Path == "/api/ws" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if isLongRunningAPI(r.URL.Path) {
 			long.ServeHTTP(w, r)
 			return

@@ -3,12 +3,15 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
@@ -18,6 +21,7 @@ import (
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/submission"
@@ -34,6 +38,7 @@ type Handlers struct {
 	preflight preflight.Runner
 	gameboxes *gamebox.Service
 	rounds    *round.Engine
+	hub       *realtime.Hub
 
 	submissions   *submission.Service
 	flags         *flag.Keyring
@@ -81,6 +86,7 @@ func newHandlers(deps Deps) *Handlers {
 		preflight:     pf,
 		gameboxes:     deps.Gameboxes,
 		rounds:        deps.Rounds,
+		hub:           deps.Hub,
 		submissions:   deps.Submissions,
 		flags:         deps.Flags,
 		submitLimiter: newKeyedLimiter(),
@@ -191,5 +197,126 @@ func (h *Handlers) auditEvent(r *http.Request, actor *int64, eventID int64, acti
 		Ip:          h.clientIP(r),
 	}); err != nil {
 		h.log.Error("event audit insert failed", "action", action, "event_id", eventID, "error", err)
+	}
+}
+
+func (h *Handlers) snapshot(ctx context.Context, eventID int64, topic string) (any, error) {
+	switch topic {
+	case "scoreboard":
+		return h.scoreboardSnapshot(ctx, eventID)
+	case "round":
+		return h.roundSnapshot(ctx, eventID)
+	case "gameboxes":
+		return h.gameboxesSnapshot(ctx, eventID)
+	case "submissions":
+		return h.submissionsSnapshot(ctx, eventID)
+	case "bulletins":
+		return h.bulletinsSnapshot(ctx, eventID)
+	default:
+		return nil, realtime.ErrInvalidTopic
+	}
+}
+
+func (h *Handlers) roundSnapshot(ctx context.Context, eventID int64) (realtime.Round, error) {
+	ev, err := h.q.GetEvent(ctx, eventID)
+	if err != nil {
+		return realtime.Round{}, err
+	}
+	out := realtime.Round{EventStatus: ev.Status}
+	row, err := h.q.GetLatestRound(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return realtime.Round{}, err
+	}
+	if row.Status == "running" || row.Status == "settling" {
+		out.Round = roundInfoFromRow(row)
+	}
+	return out, nil
+}
+
+func roundInfoFromRow(row db.Round) *realtime.RoundInfo {
+	return &realtime.RoundInfo{
+		ID: row.ID, Seq: row.Seq, Status: row.Status,
+		StartedAt: timePtr(row.StartedAt), EndedAt: timePtr(row.EndedAt), PausedAt: timePtr(row.PausedAt),
+	}
+}
+
+func (h *Handlers) scoreboardSnapshot(ctx context.Context, eventID int64) (realtime.Scoreboard, error) {
+	rows, err := h.q.ListLatestSnapshots(ctx, eventID)
+	if err != nil {
+		return realtime.Scoreboard{}, err
+	}
+	out := realtime.Scoreboard{Scores: []realtime.ScoreRow{}}
+	for _, row := range rows {
+		out.Scores = append(out.Scores, realtime.ScoreRow{
+			TeamID: row.TeamID, TeamName: row.TeamName,
+			Attack: row.AttackPoints, Total: row.CumulativeTotal, Rank: row.Rank,
+		})
+	}
+	sort.Slice(out.Scores, func(i, j int) bool {
+		if out.Scores[i].Total != out.Scores[j].Total {
+			return out.Scores[i].Total > out.Scores[j].Total
+		}
+		return out.Scores[i].TeamID < out.Scores[j].TeamID
+	})
+	for i := range out.Scores {
+		out.Scores[i].Rank = int32(i + 1)
+	}
+	return out, nil
+}
+
+func (h *Handlers) gameboxesSnapshot(ctx context.Context, eventID int64) (realtime.Gameboxes, error) {
+	out := realtime.Gameboxes{Gameboxes: []realtime.GameboxState{}}
+	if h.gameboxes == nil {
+		return out, nil
+	}
+	views, err := h.gameboxes.List(ctx, eventID)
+	if err != nil {
+		return out, err
+	}
+	for _, v := range views {
+		out.Gameboxes = append(out.Gameboxes, realtime.GameboxState{
+			ID: v.ID, TeamID: v.TeamID, TeamName: v.TeamName,
+			TargetID: v.TargetID, TargetName: v.TargetName, Status: v.Status,
+		})
+	}
+	return out, nil
+}
+
+func (h *Handlers) submissionsSnapshot(ctx context.Context, eventID int64) (realtime.Submissions, error) {
+	rows, err := h.q.ListRecentSubmissions(ctx, eventID)
+	if err != nil {
+		return realtime.Submissions{}, err
+	}
+	out := realtime.Submissions{Submissions: make([]realtime.Submission, 0, len(rows))}
+	for _, row := range rows {
+		out.Submissions = append(out.Submissions, realtime.Submission{
+			ID: row.ID, RoundSeq: row.RoundSeq,
+			SubmitterTeamID: row.SubmitterTeamID, SubmitterTeamName: row.SubmitterTeamName,
+			VictimTeamName: row.VictimTeamName, TargetName: row.TargetName,
+			Points: row.Points, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return out, nil
+}
+
+func (h *Handlers) bulletinsSnapshot(ctx context.Context, eventID int64) (realtime.Bulletins, error) {
+	rows, err := h.q.ListPublishedBulletins(ctx, eventID)
+	if err != nil {
+		return realtime.Bulletins{}, err
+	}
+	out := realtime.Bulletins{Bulletins: make([]realtime.Bulletin, 0, len(rows))}
+	for _, row := range rows {
+		out.Bulletins = append(out.Bulletins, bulletinFromRow(row))
+	}
+	return out, nil
+}
+
+func bulletinFromRow(row db.Bulletin) realtime.Bulletin {
+	return realtime.Bulletin{
+		ID: row.ID, Title: row.Title, Body: row.Body, Severity: row.Severity,
+		PublishedAt: row.PublishedAt.Time,
 	}
 }
