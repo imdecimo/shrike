@@ -278,7 +278,7 @@ export function EventDetailPage() {
       {!roleLoading && role === 'referee' ? (
         <div className="rounded-xl border border-white/10 bg-white/5 p-4">
           <p className="text-sm text-slate-300">
-            当前为只读视图：裁判可以查看赛事设置、靶机、队伍与 Staff，但无法修改任何配置或变更赛事状态。
+            当前为配置只读视图：裁判不能修改赛事设置或靶机，但可以在实时运维台暂停/恢复、重置、加减分与重算。
           </p>
         </div>
       ) : null}

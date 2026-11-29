@@ -348,7 +348,7 @@ describe('EventDetailPage', () => {
     renderDetailPage()
 
     expect(
-      await screen.findByText(/当前为只读视图：裁判可以查看赛事设置/),
+      await screen.findByText(/当前为配置只读视图：裁判不能修改赛事设置或靶机/),
     ).toBeInTheDocument()
     expect(await screen.findByText(/裁判无法修改赛事设置/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '运行预检' })).not.toBeInTheDocument()
@@ -390,7 +390,7 @@ describe('EventDetailPage', () => {
     expect(await screen.findByLabelText('赛事名称')).toHaveValue('春季联赛')
     expect(screen.getByRole('button', { name: '保存修改' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '删除赛事' })).not.toBeInTheDocument()
-    expect(screen.queryByText(/当前为只读视图/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/当前为配置只读视图/)).not.toBeInTheDocument()
   })
 
   it('shows delete for a platform admin without loading the staff list', async () => {

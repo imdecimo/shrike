@@ -49,8 +49,13 @@ function renderPage() {
     path: '/play/team',
     component: () => <p>我的队伍</p>,
   })
+  const adminRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin',
+    component: () => <p>控制台</p>,
+  })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([playRoute, teamRoute]),
+    routeTree: rootRoute.addChildren([playRoute, teamRoute, adminRoute]),
     history: createMemoryHistory({ initialEntries: ['/play'] }),
     scrollRestoration: false,
   })
@@ -101,6 +106,7 @@ describe('PlayPage', () => {
     vi.mocked(playerApi.team).mockResolvedValue({ team: null })
     renderPage()
     expect(await screen.findByText('先去创建或加入队伍')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '请前往控制台' })).toHaveAttribute('href', '/admin')
   })
 
   it('shows an error and retry when the team request fails', async () => {
