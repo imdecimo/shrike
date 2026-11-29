@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage'
 import { EventDetailPage } from './pages/admin/EventDetailPage'
 import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
+import { PlayTeamPage } from './pages/play/PlayTeamPage'
 import { ScreenPage } from './pages/screen/ScreenPage'
 import { SetupPage } from './pages/SetupPage'
 
@@ -80,6 +81,12 @@ const screenRoute = createRoute({
   component: ScreenPage,
 })
 
+const playTeamRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/play/team',
+  component: PlayTeamPage,
+})
+
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     indexRoute,
@@ -89,6 +96,7 @@ export const router = createRouter({
     adminEventsRoute,
     adminEventDetailRoute,
     screenRoute,
+    playTeamRoute,
   ]),
 })
 
