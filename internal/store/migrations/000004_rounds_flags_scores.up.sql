@@ -13,7 +13,8 @@ CREATE TABLE rounds (
     UNIQUE (event_id, seq)
 );
 CREATE INDEX rounds_event_status_idx ON rounds (event_id, status);
-CREATE INDEX rounds_event_seq_idx ON rounds (event_id, seq);
+CREATE UNIQUE INDEX rounds_active_unique ON rounds (event_id)
+    WHERE status IN ('running','settling');
 
 CREATE TABLE check_results (
     id          BIGSERIAL PRIMARY KEY,
@@ -44,6 +45,7 @@ CREATE UNIQUE INDEX flag_submissions_valid_unique
     WHERE is_valid;
 CREATE INDEX flag_submissions_round_idx ON flag_submissions (round_id, created_at);
 CREATE INDEX flag_submissions_team_idx ON flag_submissions (event_id, submitter_team_id, created_at DESC);
+CREATE INDEX gameboxes_event_flag_hash_idx ON gameboxes (event_id, current_flag_hash);
 
 CREATE TABLE score_snapshots (
     round_id          BIGINT NOT NULL REFERENCES rounds(id) ON DELETE CASCADE,

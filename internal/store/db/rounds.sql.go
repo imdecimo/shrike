@@ -234,19 +234,22 @@ func (q *Queries) ListRoundsByEvent(ctx context.Context, eventID int64) ([]Round
 	return items, nil
 }
 
-const pauseRound = `-- name: PauseRound :exec
+const pauseRound = `-- name: PauseRound :execrows
 UPDATE rounds SET paused_at=now(), updated_at=now()
 WHERE id=$1 AND status='running' AND paused_at IS NULL
 `
 
-func (q *Queries) PauseRound(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, pauseRound, id)
-	return err
+func (q *Queries) PauseRound(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, pauseRound, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resumeRound = `-- name: ResumeRound :one
 UPDATE rounds
-SET ended_at = ended_at + (now() - paused_at), paused_at=NULL, updated_at=now()
+SET ended_at = COALESCE(ended_at, now()) + (now() - paused_at), paused_at=NULL, updated_at=now()
 WHERE id=$1 AND status='running' AND paused_at IS NOT NULL
 RETURNING id, event_id, seq, status, planned_start_at, started_at, ended_at, paused_at, created_at, updated_at
 `
@@ -269,15 +272,18 @@ func (q *Queries) ResumeRound(ctx context.Context, id int64) (Round, error) {
 	return i, err
 }
 
-const setRoundSettled = `-- name: SetRoundSettled :exec
+const setRoundSettled = `-- name: SetRoundSettled :execrows
 UPDATE rounds
 SET status='settled', ended_at=COALESCE(ended_at, now()), updated_at=now()
-WHERE id=$1
+WHERE id=$1 AND status IN ('running','settling')
 `
 
-func (q *Queries) SetRoundSettled(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, setRoundSettled, id)
-	return err
+func (q *Queries) SetRoundSettled(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, setRoundSettled, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setRoundSettling = `-- name: SetRoundSettling :execrows

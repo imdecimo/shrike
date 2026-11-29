@@ -46,18 +46,18 @@ WHERE id=$1 AND status='scheduled';
 UPDATE rounds SET status='settling', updated_at=now()
 WHERE id=$1 AND status IN ('running','settling');
 
--- name: SetRoundSettled :exec
+-- name: SetRoundSettled :execrows
 UPDATE rounds
 SET status='settled', ended_at=COALESCE(ended_at, now()), updated_at=now()
-WHERE id=$1;
+WHERE id=$1 AND status IN ('running','settling');
 
--- name: PauseRound :exec
+-- name: PauseRound :execrows
 UPDATE rounds SET paused_at=now(), updated_at=now()
 WHERE id=$1 AND status='running' AND paused_at IS NULL;
 
 -- name: ResumeRound :one
 UPDATE rounds
-SET ended_at = ended_at + (now() - paused_at), paused_at=NULL, updated_at=now()
+SET ended_at = COALESCE(ended_at, now()) + (now() - paused_at), paused_at=NULL, updated_at=now()
 WHERE id=$1 AND status='running' AND paused_at IS NOT NULL
 RETURNING *;
 

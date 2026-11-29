@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/store/storetest"
 )
 
@@ -57,6 +58,24 @@ func TestM3TablesAndConstraints(t *testing.T) {
 		t.Fatalf("duplicate round seq should violate unique(event_id,seq)")
 	}
 
+	var activeIndex bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='rounds_active_unique')`).
+		Scan(&activeIndex); err != nil {
+		t.Fatalf("query rounds_active_unique: %v", err)
+	}
+	if !activeIndex {
+		t.Fatalf("rounds_active_unique missing")
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO rounds (event_id,seq,status) VALUES ($1,2,'running')`, eventID); err != nil {
+		t.Fatalf("insert running round: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO rounds (event_id,seq,status) VALUES ($1,3,'settling')`, eventID); err == nil {
+		t.Fatalf("second running/settling round should violate rounds_active_unique")
+	}
+
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO check_results (round_id,gamebox_id,status,message,latency_ms,attempt)
 		 VALUES ($1,$2,'ok','ok',12,1)`, roundID, gameboxID); err != nil {
@@ -91,5 +110,19 @@ func TestM3TablesAndConstraints(t *testing.T) {
 		`INSERT INTO score_adjustments (event_id,team_id,round_id,points,reason) VALUES ($1,$2,$3,-10,'penalty') RETURNING reason`,
 		eventID, teamID, roundID).Scan(&status); err != nil {
 		t.Fatalf("insert adjustment: %v", err)
+	}
+
+	var abortedRoundID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO rounds (event_id,seq,status) VALUES ($1,4,'aborted') RETURNING id`,
+		eventID).Scan(&abortedRoundID); err != nil {
+		t.Fatalf("insert aborted round: %v", err)
+	}
+	affected, err := db.New(pool).SetRoundSettled(ctx, abortedRoundID)
+	if err != nil {
+		t.Fatalf("SetRoundSettled on aborted round: %v", err)
+	}
+	if affected != 0 {
+		t.Fatalf("SetRoundSettled on aborted round affected %d rows, want 0", affected)
 	}
 }
