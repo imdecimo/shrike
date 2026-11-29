@@ -65,6 +65,42 @@ func (q *Queries) CountLatestCheckResults(ctx context.Context, roundID int64) (i
 	return count, err
 }
 
+const countLatestChecksByStatusForRound = `-- name: CountLatestChecksByStatusForRound :many
+SELECT status, count(*)::int AS count
+FROM (
+    SELECT DISTINCT ON (gamebox_id) gamebox_id, status
+    FROM check_results
+    WHERE round_id=$1
+    ORDER BY gamebox_id, checked_at DESC, id DESC
+) latest
+GROUP BY status
+`
+
+type CountLatestChecksByStatusForRoundRow struct {
+	Status string `json:"status"`
+	Count  int32  `json:"count"`
+}
+
+func (q *Queries) CountLatestChecksByStatusForRound(ctx context.Context, roundID int64) ([]CountLatestChecksByStatusForRoundRow, error) {
+	rows, err := q.db.Query(ctx, countLatestChecksByStatusForRound, roundID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountLatestChecksByStatusForRoundRow
+	for rows.Next() {
+		var i CountLatestChecksByStatusForRoundRow
+		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertCheckResult = `-- name: InsertCheckResult :one
 INSERT INTO check_results (round_id, gamebox_id, status, message, latency_ms, attempt, checked_at)
 VALUES ($1,$2,$3,$4,$5,$6,now())

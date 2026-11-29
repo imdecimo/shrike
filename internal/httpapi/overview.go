@@ -91,7 +91,7 @@ func (h *Handlers) eventOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if out.Round != nil {
-		checks, err := h.q.CountChecksByStatusForRound(r.Context(), out.Round.ID)
+		checks, err := h.q.CountLatestChecksByStatusForRound(r.Context(), out.Round.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 			return

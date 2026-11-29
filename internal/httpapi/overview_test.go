@@ -75,12 +75,20 @@ func newOverviewEnv(t *testing.T) overviewEnv {
 		 VALUES ($1,1,'running',now(),now()+interval '5 minutes') RETURNING id`, eventID).Scan(&roundID); err != nil {
 		t.Fatalf("insert round: %v", err)
 	}
+	// One box is checked twice (down, then ok); the overview must report the
+	// latest state per gamebox, not one entry per checker attempt.
 	for _, item := range []struct {
 		box    int64
 		status string
-	}{{blueBox, "ok"}, {redBox, "ok"}, {greenBox, "down"}} {
+		at     string
+	}{
+		{blueBox, "down", "now()-interval '1 minute'"},
+		{blueBox, "ok", "now()"},
+		{redBox, "ok", "now()"},
+		{greenBox, "down", "now()"},
+	} {
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO check_results (round_id,gamebox_id,status) VALUES ($1,$2,$3)`,
+			`INSERT INTO check_results (round_id,gamebox_id,status,checked_at) VALUES ($1,$2,$3,`+item.at+`)`,
 			roundID, item.box, item.status); err != nil {
 			t.Fatalf("insert check: %v", err)
 		}
