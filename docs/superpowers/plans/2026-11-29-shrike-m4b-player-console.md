@@ -22,7 +22,7 @@
 ## Global Constraints
 
 - Go 1.23+；module `github.com/decimo/shrike`；前端 React 19 + TypeScript strict + Tailwind CSS 4，不新增依赖。
-- 选手端页面只允许登录用户；管理端运维台只允许该赛事的 `platform_admin`/`admin`/`referee`，referee 只读（不出现重置、重算、加减分、公告写操作）。
+- 选手端页面只允许登录用户；管理端运维台允许该赛事的 `platform_admin`/`admin`/`referee`。referee 是可操作角色：可监控、暂停/恢复、重置实例、加减分、重算；公告写与靶机拉起/对账仅 `platform_admin`/`admin`。任何写操作后端仍做角色校验。
 - 选手端只能看到自己的靶机与自己的 Flag（`/api/me/gameboxes` 已按 `show_own_flag` 规则返回）；任何页面不得展示其他队伍的 Flag、`flag_hash` 或未授权的 host port。
 - 选手端使用“当前可参与赛事”：`registration`/`ready`/`running`/`paused` 中最新一场；没有时页面显示空状态而不是报错。
 - 管理端写操作沿用现有 API：`POST /api/admin/events/:id/gameboxes/:gameboxID/reset`、`POST /api/admin/events/:id/gameboxes/reconcile`、`POST /api/admin/events/:id/gameboxes/provision`、`POST /api/admin/events/:id/rounds/:seq/recompute`、`POST /api/admin/score-adjustments`、公告 CRUD、`POST /api/admin/events/:id/transition`。
@@ -37,7 +37,7 @@
 
 1. **报名期可用**：赛事处于 `registration` 时，选手能创建/加入队伍；`/api/player/event` 不能因为没有 running 回合而 404。测试在 Task 1/3。
 2. **Flag 保密**：选手页面与提交列表不得出现他人 Flag、`flag_hash` 或解码后的明文；自己的 Flag 只在规则允许时显示。测试在 Task 1/4。
-3. **权限边界**：referee 打开运维台看不到写操作且直接调用写 API 仍被后端 403；非 Staff 访问 `/admin/events/:id/live` 显示无权。测试在 Task 1/6–9。
+3. **权限边界**：referee 可以暂停/恢复、重置、加减分、重算，但公告写与拉起/对账对 referee 隐藏且后端 403；非 Staff 访问 `/admin/events/:id/live` 显示无权。测试在 Task 6–9。
 4. **实时与操作后的新鲜度**：重置/重算/加减分后页面立即刷新（invalidate），WS 断线重连不重复插入提交。测试在 Task 5/7/8。
 5. **窄屏提交**：手机上提交 Flag 的表单与错误提示可用，不需要横向滚动。测试在 Task 4。
 
@@ -1993,7 +1993,7 @@ git commit -m "feat: add player live scoreboard"
   - `consoleApi.overview/gameboxes/reset/reconcile/provision/rounds/recompute/adjustments/createAdjustment/bulletins/createBulletin/updateBulletin/publishBulletin/deleteBulletin`
   - 类型 `GameboxView`、`RoundView`、`AdjustmentView`、`AdminBulletin`、`Overview`
   - 路由 `/admin/events/$eventId/live`
-- 页面状态：`useEventRole`，`canWrite = role === 'platform_admin' || role === 'admin'`。
+- 页面状态：`useEventRole`；`canOperate = role !== 'none'`（含 referee），`canAdmin = role === 'platform_admin' || role === 'admin'`。
 
 - [ ] **Step 1: 类型与客户端**
 
@@ -2222,7 +2222,7 @@ describe('EventLivePage', () => {
 
     auth.role = 'referee'
     renderPage()
-    expect(await screen.findByText(/只读（referee）/)).toBeInTheDocument()
+    expect(await screen.findByText(/· 裁判/)).toBeInTheDocument()
   })
 })
 ```
@@ -2258,7 +2258,8 @@ export function EventLivePage() {
   const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
   const id = Number(eventId)
   const role = useEventRole(id)
-  const canWrite = role.role === 'platform_admin' || role.role === 'admin'
+  const canOperate = role.role !== 'none'
+  const canAdmin = role.role === 'platform_admin' || role.role === 'admin'
   const [state, dispatch] = useReducer(applyMessage, initialScreenState)
 
   const overview = useQuery({
@@ -2299,10 +2300,10 @@ export function EventLivePage() {
           <p className="mt-1 text-sm text-slate-400">
             赛事 #{id}
             {data ? ` · ${data.event_status}` : ''}
-            {!canWrite ? ' · 只读（referee）' : ''}
+            {role.role === 'referee' ? ' · 裁判' : canAdmin ? ' · 管理员' : ''}
           </p>
         </div>
-        {!canWrite ? <Badge variant="warning">只读</Badge> : null}
+        <Badge variant="warning">{role.role === 'referee' ? '裁判' : '管理员'}</Badge>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -2418,7 +2419,7 @@ git commit -m "feat: add live ops console shell"
 - Modify: `web/src/pages/admin/EventLivePage.test.tsx`
 
 **Interfaces:**
-- `InstanceMatrix` props：`{ boxes: GameboxView[]; checks: Record<number, CheckState>; canWrite: boolean; pendingId: number|null; onReset: (id:number)=>void }`
+- `InstanceMatrix` props：`{ boxes: GameboxView[]; checks: Record<number, CheckState>; canReset: boolean; pendingId: number|null; onReset: (id:number)=>void }`
 - 页面新增 `consoleApi.gameboxes/reset/reconcile/provision` 的查询与 mutation。
 
 - [ ] **Step 1: 写组件测试**
@@ -2446,7 +2447,7 @@ describe('InstanceMatrix', () => {
       <InstanceMatrix
         boxes={[box({ id: 9 }), box({ id: 10, team_id: 2, team_name: 'Red', status: 'error' })]}
         checks={{ 9: { gamebox_id: 9, status: 'ok', checked_at: '' } }}
-        canWrite
+        canReset
         pendingId={null}
         onReset={onReset}
       />,
@@ -2461,7 +2462,7 @@ describe('InstanceMatrix', () => {
       <InstanceMatrix
         boxes={[box({ id: 9 })]}
         checks={{}}
-        canWrite={false}
+        canReset={false}
         pendingId={null}
         onReset={() => {}}
       />,
@@ -2506,13 +2507,13 @@ const checkTone: Record<string, string> = {
 export function InstanceMatrix({
   boxes,
   checks,
-  canWrite,
+  canReset,
   pendingId,
   onReset,
 }: {
   boxes: GameboxView[]
   checks: Record<number, CheckState>
-  canWrite: boolean
+  canReset: boolean
   pendingId: number | null
   onReset: (id: number) => void
 }) {
@@ -2546,7 +2547,7 @@ export function InstanceMatrix({
                     title={`${teamName} / ${item.target_name}: ${item.status}${check ? ` / ${check.status}` : ''}`}
                     className={`block h-6 rounded ${tone[item.status] ?? 'bg-slate-700'} ${check ? checkTone[check.status] ?? '' : ''}`}
                   />
-                  {canWrite ? (
+                  {canReset ? (
                     <Button
                       size="xs"
                       variant="outline"
@@ -2587,6 +2588,7 @@ import { InstanceMatrix } from './InstanceMatrix'
     queryKey: ['console-gameboxes', id],
     queryFn: () => consoleApi.gameboxes(id),
     enabled: id > 0,
+    refetchInterval: 10_000,
     retry: false,
   })
   const refreshInstances = async () => {
@@ -2611,7 +2613,7 @@ import { InstanceMatrix } from './InstanceMatrix'
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>实例矩阵</CardTitle>
-          {canWrite ? (
+          {canAdmin ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
                 {reconcile.isPending ? '对账中…' : '对账'}
@@ -2629,12 +2631,13 @@ import { InstanceMatrix } from './InstanceMatrix'
               return live ? { ...box, status: live.status } : box
             })}
             checks={state.checks}
-            canWrite={canWrite}
+            canReset={canOperate}
             pendingId={reset.isPending ? reset.variables ?? null : null}
             onReset={handleReset}
           />
           {mutationError(reset.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reset.error)}</p> : null}
           {mutationError(reconcile.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(reconcile.error)}</p> : null}
+          {mutationError(provision.error) ? <p className="mt-2 text-sm text-red-400">{mutationError(provision.error)}</p> : null}
         </CardContent>
       </Card>
 ```
@@ -2662,6 +2665,18 @@ function mutationError(error: unknown): string | null {
     fireEvent.click(await screen.findByRole('button', { name: '重置 Blue shop' }))
     await waitFor(() => expect(consoleApi.reset).toHaveBeenCalledWith(9))
     await waitFor(() => expect(vi.mocked(consoleApi.gameboxes).mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('shows reset to referees but keeps reconcile/provision admin-only', async () => {
+    auth.role = 'referee'
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({
+      gameboxes: [{ id: 9, event_id: 7, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop', internal_port: 80, status: 'running', created_at: '', updated_at: '' }],
+      counts: {},
+    })
+    renderPage()
+    expect(await screen.findByRole('button', { name: '重置 Blue shop' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '对账' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '拉起缺失实例' })).not.toBeInTheDocument()
   })
 ```
 
@@ -2698,7 +2713,8 @@ git commit -m "feat: add instance matrix and gamebox controls"
   - `rounds: RoundView[]`
   - `teams: Team[]`
   - `adjustments: AdjustmentView[]`
-  - `canWrite: boolean`
+  - `canOperate: boolean`
+  - `canFinish: boolean`
   - `pending: boolean`
   - `onTransition: (action: EventAction) => void`
   - `onRecompute: (seq: number) => void`
@@ -2730,7 +2746,8 @@ describe('RoundOpsPanel', () => {
         rounds={[...rounds]}
         teams={[...teams]}
         adjustments={[]}
-        canWrite
+        canOperate
+        canFinish
         pending={false}
         onTransition={onTransition}
         onRecompute={() => {}}
@@ -2749,7 +2766,8 @@ describe('RoundOpsPanel', () => {
         rounds={[...rounds]}
         teams={[...teams]}
         adjustments={[]}
-        canWrite
+        canOperate
+        canFinish
         pending={false}
         onTransition={() => {}}
         onRecompute={onRecompute}
@@ -2768,7 +2786,8 @@ describe('RoundOpsPanel', () => {
         rounds={[...rounds]}
         teams={[...teams]}
         adjustments={[]}
-        canWrite
+        canOperate
+        canFinish
         pending={false}
         onTransition={() => {}}
         onRecompute={() => {}}
@@ -2782,22 +2801,24 @@ describe('RoundOpsPanel', () => {
     expect(onAdjust).toHaveBeenCalledWith({ team_id: 1, points: -20, reason: '迟到' })
   })
 
-  it('is read-only for referees', () => {
+  it('lets referees operate but not finish the event', () => {
     render(
       <RoundOpsPanel
         eventStatus="running"
         rounds={[...rounds]}
         teams={[...teams]}
         adjustments={[]}
-        canWrite={false}
+        canOperate
+        canFinish={false}
         pending={false}
         onTransition={() => {}}
         onRecompute={() => {}}
         onAdjust={() => {}}
       />,
     )
-    expect(screen.queryByRole('button', { name: '暂停' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '记录加减分' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '暂停' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '记录加减分' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '结束' })).not.toBeInTheDocument()
   })
 })
 ```
@@ -2828,7 +2849,8 @@ export function RoundOpsPanel({
   rounds,
   teams,
   adjustments,
-  canWrite,
+  canOperate,
+  canFinish,
   pending,
   onTransition,
   onRecompute,
@@ -2838,7 +2860,8 @@ export function RoundOpsPanel({
   rounds: RoundView[]
   teams: Team[]
   adjustments: AdjustmentView[]
-  canWrite: boolean
+  canOperate: boolean
+  canFinish: boolean
   pending: boolean
   onTransition: (action: EventAction) => void
   onRecompute: (seq: number) => void
@@ -2868,7 +2891,7 @@ export function RoundOpsPanel({
           <span className="text-sm text-slate-300">
             {focused ? `当前第 ${focused.seq} 回合 · ${focused.status}` : '暂无回合'}
           </span>
-          {canWrite ? (
+          {canOperate ? (
             <>
               {eventStatus === 'running' ? (
                 <Button variant="outline" size="sm" disabled={pending} onClick={() => onTransition('pause')}>
@@ -2880,7 +2903,7 @@ export function RoundOpsPanel({
                   继续
                 </Button>
               ) : null}
-              {live ? (
+              {live && canFinish ? (
                 <Button variant="destructive" size="sm" disabled={pending} onClick={() => onTransition('finish')}>
                   结束
                 </Button>
@@ -2899,7 +2922,7 @@ export function RoundOpsPanel({
           ) : null}
         </div>
 
-        {canWrite ? (
+        {canOperate ? (
           <div className="space-y-3 rounded-lg border border-white/10 p-3">
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="space-y-1">
@@ -3015,7 +3038,8 @@ import type { EventAction } from '@/lib/types'
         rounds={roundsQuery.data?.rounds ?? []}
         teams={teamsQuery.data?.teams ?? []}
         adjustments={adjustmentsQuery.data?.adjustments ?? []}
-        canWrite={canWrite}
+        canOperate={canOperate}
+        canFinish={canAdmin}
         pending={transition.isPending || recompute.isPending || adjust.isPending}
         onTransition={(action) => {
           if (action === 'finish' && !window.confirm('确定结束比赛吗？')) return
@@ -3317,7 +3341,7 @@ import { BulletinPanel } from './BulletinPanel'
 ```tsx
       <BulletinPanel
         bulletins={bulletinsQuery.data?.bulletins ?? []}
-        canWrite={canWrite}
+        canWrite={canAdmin}
         pending={createBulletin.isPending || updateBulletin.isPending || publishBulletin.isPending || deleteBulletin.isPending}
         onCreate={(input) => createBulletin.mutate(input)}
         onUpdate={(bulletinId, input) => updateBulletin.mutate({ id: bulletinId, ...input })}
@@ -3398,7 +3422,7 @@ Expected: 全部通过；lint 只允许既有 warning。
 3. 用两个普通账号分别建队/入队；赛事 `ready` → `start`。
 4. 选手 `/play` 看到自己的靶机与 Flag；提交对方 Flag，`/play/scoreboard` 出现实时分数；打开 `self_reset=cooldown` 后重置自己的实例；批量提交多行 Flag。
 5. 管理员 `/admin/events/:id/live`：矩阵显示实例；重置一个实例后矩阵状态刷新；创建公告后选手榜单页出现公告；暂停/继续/结束按钮生效。
-6. referee 账号打开运维台：只读，无重置/加减分/公告按钮。
+6. referee 账号打开运维台：可以暂停/恢复、重置、加减分、重算；看不到公告写与拉起/对账。
 
 - [ ] **Step 4: 验收对照**
 
@@ -3406,7 +3430,7 @@ Expected: 全部通过；lint 只允许既有 warning。
 - [ ] 选手提交与错误提示：`PlayPage` 的提交成功、429 与批量结果用例。
 - [ ] 批量与自助重置：`TestPlayerBatchSubmit`、`TestPlayerSelfResetRespectsRuleAndCooldown`、`PlayPage` 的重置用例。
 - [ ] 实时榜单：`PlayScoreboardPage` 快照用例、`realtime.test.ts`。
-- [ ] 运维台权限：`EventLivePage` 的 referee 只读用例、`InstanceMatrix`/`RoundOpsPanel`/`BulletinPanel` 的只读用例；后端 `TestRoundAdjustmentsReadOnlyForReferee`。
+- [ ] 运维台权限：`EventLivePage` 的 referee 用例（重置可见、对账/拉起隐藏）、`BulletinPanel` 的 referee 只读用例；后端 `TestRoundAdjustmentsReadOnlyForReferee`。
 - [ ] 操作后刷新：重置/重算/加减分 mutation 的 invalidate 断言（页面测试中通过 mock 调用次数验证）。
 - [ ] 无 Flag 泄漏：`TestPlayerSubmissionsAreTyped`、`TestScreenTokenNoLeak`。
 
@@ -3422,6 +3446,6 @@ git commit -m "docs: document M4 player and console flows"
 ## 完成定义
 
 - 选手可以在浏览器完成建队/入队、查看靶机与自己的 Flag、提交 Flag、查看实时榜单。
-- Staff 可以在运维台查看总览与实例矩阵，执行重置/对账/拉起、暂停/继续/结束、重算、加减分与公告；referee 全程只读。
+- Staff 可以在运维台查看总览与实例矩阵；referee 可重置、暂停/恢复、重算、加减分，admin/platform_admin 额外可对账/拉起/结束/公告。
 - 所有新增端点有后端测试，所有页面有组件测试，全量 `go test -p 1 -race ./...` 与 `pnpm -C web test` 通过。
 - README 标明 4B 边界：审计查看/导出、备份、压测属于 Plan 5。
