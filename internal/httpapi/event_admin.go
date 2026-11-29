@@ -676,6 +676,10 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "round_active", "请等待当前回合结算完成")
 			return
 		}
+		if errors.Is(err, round.ErrRoundSettling) {
+			writeError(w, http.StatusConflict, "round_settling", "请等待当前回合结算完成")
+			return
+		}
 		h.log.Error("enqueue lifecycle jobs failed", "event_id", id, "action", action, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
@@ -727,9 +731,13 @@ func (h *Handlers) enqueueLifecycleJobs(ctx context.Context, tx pgx.Tx, ev db.Ev
 	case event.ActionArchive:
 		if _, err := q.GetRunningRound(ctx, ev.ID); err == nil {
 			return round.ErrRoundActive
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 		if _, err := q.GetSettlingRound(ctx, ev.ID); err == nil {
 			return round.ErrRoundActive
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 		count, err := q.CountActiveGameboxesByEvent(ctx, ev.ID)
 		if err != nil {

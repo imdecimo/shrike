@@ -2,6 +2,7 @@ package round
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -57,6 +58,39 @@ func TestPauseAndResumeRound(t *testing.T) {
 	}
 	if settles == 0 {
 		t.Fatalf("resume did not enqueue settle")
+	}
+}
+
+func TestFinishWithoutRoundCancelsPendingJobs(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	if _, err := env.q.EnqueueJob(ctx, db.EnqueueJobParams{
+		Kind:    JobKindRoundStart,
+		Payload: []byte(`{"event_id":` + strconv.FormatInt(eventID, 10) + `,"seq":1}`),
+		RunAt:   pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}, MaxAttempts: 5,
+	}); err != nil {
+		t.Fatalf("enqueue start: %v", err)
+	}
+	if _, err := env.q.EnqueueJob(ctx, db.EnqueueJobParams{
+		Kind:    JobKindRoundSettle,
+		Payload: []byte(`{"event_id":` + strconv.FormatInt(eventID, 10) + `,"round_id":999}`),
+		RunAt:   pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}, MaxAttempts: 5,
+	}); err != nil {
+		t.Fatalf("enqueue settle: %v", err)
+	}
+	tx, _ := env.pool.Begin(ctx)
+	if err := FinishTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("FinishTx: %v", err)
+	}
+	tx.Commit(ctx)
+	var pending int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE status='pending' AND kind IN ('round.start','round.settle')
+		 AND (payload->>'event_id')::bigint=$1`, eventID).Scan(&pending); err != nil {
+		t.Fatalf("count pending round jobs: %v", err)
+	}
+	if pending != 0 {
+		t.Fatalf("pending round jobs = %d, want 0", pending)
 	}
 }
 

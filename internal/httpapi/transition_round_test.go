@@ -90,6 +90,39 @@ func TestTransitionRoundLifecycle(t *testing.T) {
 	}
 }
 
+func TestPauseRejectsWhileSettling(t *testing.T) {
+	e := newGameboxTestEnv(t)
+	eventID, token, csrf := seedReadyEvent(t, e, 1)
+	path := eventPath(eventID)
+	if rec := postJSONCSRF(t, e.h, path+"/transition", token, csrf, map[string]any{"action": "start"}); rec.Code != http.StatusOK {
+		t.Fatalf("start status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var roundID int64
+	if err := e.pool.QueryRow(context.Background(),
+		`INSERT INTO rounds (event_id,seq,status,started_at,ended_at) VALUES ($1,1,'settling',now(),now()+interval '5 minutes') RETURNING id`,
+		eventID).Scan(&roundID); err != nil {
+		t.Fatalf("insert settling round: %v", err)
+	}
+	rec := postJSONCSRF(t, e.h, path+"/transition", token, csrf, map[string]any{"action": "pause"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("pause while settling status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var eventStatus string
+	if err := e.pool.QueryRow(context.Background(), `SELECT status FROM events WHERE id=$1`, eventID).Scan(&eventStatus); err != nil {
+		t.Fatalf("load event status: %v", err)
+	}
+	if eventStatus != "running" {
+		t.Fatalf("event status = %q, want running", eventStatus)
+	}
+	var roundStatus string
+	if err := e.pool.QueryRow(context.Background(), `SELECT status FROM rounds WHERE id=$1`, roundID).Scan(&roundStatus); err != nil {
+		t.Fatalf("load round status: %v", err)
+	}
+	if roundStatus != "settling" {
+		t.Fatalf("round status = %q, want settling", roundStatus)
+	}
+}
+
 func TestArchiveRejectsActiveRound(t *testing.T) {
 	e := newGameboxTestEnv(t)
 	eventID, token, csrf := seedReadyEvent(t, e, 1)
