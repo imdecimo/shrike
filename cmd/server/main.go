@@ -20,6 +20,7 @@ import (
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
@@ -68,6 +69,9 @@ func main() {
 
 	queries := db.New(pool)
 
+	realtimeHub := realtime.New(512, 64)
+	publisher := realtime.NewPublisher(realtimeHub)
+
 	adminCount, err := queries.CountPlatformAdmins(context.Background())
 	if err != nil {
 		logger.Error("count platform admins failed", "error", err)
@@ -101,6 +105,7 @@ func main() {
 		Runtime:     runtime,
 		Ports:       gamebox.PortPool{Start: int32(cfg.PortRangeStart), End: int32(cfg.PortRangeEnd)},
 		Concurrency: cfg.GameboxConcurrency,
+		Publisher:   publisher,
 	})
 
 	keyring, err := flag.NewKeyring(cfg.SecretKey)
@@ -115,6 +120,7 @@ func main() {
 		CheckTimeout:              10 * time.Second,
 		CheckGlobalConcurrency:    64,
 		CheckPerTargetConcurrency: 4,
+		Publisher:                 publisher,
 	})
 	submissionService := submission.NewService(queries, keyring)
 
@@ -127,6 +133,7 @@ func main() {
 		Submissions: submissionService,
 		Rounds:      roundEngine,
 		Flags:       keyring,
+		Hub:         realtimeHub,
 		Preflight: preflight.Runner{
 			Queries:    queries,
 			CheckerDir: cfg.CheckerDir,

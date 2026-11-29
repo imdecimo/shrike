@@ -61,6 +61,50 @@ func (q *Queries) GetGameboxByFlagHash(ctx context.Context, arg GetGameboxByFlag
 	return i, err
 }
 
+const getSubmissionView = `-- name: GetSubmissionView :one
+SELECT s.id, s.round_id, r.seq AS round_seq, s.submitter_team_id,
+       t.name AS submitter_team_name, vt.name AS victim_team_name,
+       g.target_id, tg.name AS target_name, s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id=s.round_id
+JOIN teams t ON t.id=s.submitter_team_id
+JOIN gameboxes g ON g.id=s.victim_gamebox_id
+JOIN teams vt ON vt.id=g.team_id
+JOIN targets tg ON tg.id=g.target_id
+WHERE s.id=$1
+`
+
+type GetSubmissionViewRow struct {
+	ID                int64              `json:"id"`
+	RoundID           int64              `json:"round_id"`
+	RoundSeq          int32              `json:"round_seq"`
+	SubmitterTeamID   int64              `json:"submitter_team_id"`
+	SubmitterTeamName string             `json:"submitter_team_name"`
+	VictimTeamName    string             `json:"victim_team_name"`
+	TargetID          int64              `json:"target_id"`
+	TargetName        string             `json:"target_name"`
+	Points            int32              `json:"points"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetSubmissionView(ctx context.Context, id int64) (GetSubmissionViewRow, error) {
+	row := q.db.QueryRow(ctx, getSubmissionView, id)
+	var i GetSubmissionViewRow
+	err := row.Scan(
+		&i.ID,
+		&i.RoundID,
+		&i.RoundSeq,
+		&i.SubmitterTeamID,
+		&i.SubmitterTeamName,
+		&i.VictimTeamName,
+		&i.TargetID,
+		&i.TargetName,
+		&i.Points,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertFlagSubmission = `-- name: InsertFlagSubmission :one
 INSERT INTO flag_submissions
   (event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points)

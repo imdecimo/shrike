@@ -693,6 +693,11 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 	h.auditEvent(r, &su.UserID, id, "event.status_changed", map[string]any{
 		"action": string(action), "from": string(current), "to": string(next),
 	})
+	if h.hub != nil {
+		if payload, err := h.roundSnapshot(r.Context(), id); err == nil {
+			h.hub.Publish(id, "round", payload)
+		}
+	}
 	updated, err := h.q.GetEvent(r.Context(), id)
 	if err != nil {
 		h.log.Error("reload event after transition failed", "event_id", id, "error", err)

@@ -34,9 +34,10 @@ func NewService(q *db.Queries, keyring *flag.Keyring) *Service {
 }
 
 type Result struct {
-	Accepted bool  `json:"accepted"`
-	Points   int   `json:"points"`
-	RoundSeq int32 `json:"round_seq"`
+	Accepted     bool  `json:"accepted"`
+	Points       int   `json:"points"`
+	RoundSeq     int32 `json:"round_seq"`
+	SubmissionID int64 `json:"submission_id"`
 }
 
 // Submit validates raw against the running round and stores the submission.
@@ -82,7 +83,7 @@ func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw str
 	if err == nil && rules.AttackMode == "fixed" {
 		points = int(tg.AttackPoints)
 	}
-	_, err = s.q.InsertFlagSubmission(ctx, db.InsertFlagSubmissionParams{
+	sub, err := s.q.InsertFlagSubmission(ctx, db.InsertFlagSubmissionParams{
 		EventID: ev.ID, RoundID: roundRow.ID, SubmitterTeamID: teamID,
 		VictimGameboxID: gb.ID, FlagHash: hash, Points: int32(points),
 	})
@@ -93,5 +94,5 @@ func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw str
 		}
 		return Result{}, err
 	}
-	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq}, nil
+	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq, SubmissionID: sub.ID}, nil
 }

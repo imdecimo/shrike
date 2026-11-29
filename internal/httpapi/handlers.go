@@ -292,14 +292,39 @@ func (h *Handlers) submissionsSnapshot(ctx context.Context, eventID int64) (real
 	}
 	out := realtime.Submissions{Submissions: make([]realtime.Submission, 0, len(rows))}
 	for _, row := range rows {
-		out.Submissions = append(out.Submissions, realtime.Submission{
-			ID: row.ID, RoundSeq: row.RoundSeq,
-			SubmitterTeamID: row.SubmitterTeamID, SubmitterTeamName: row.SubmitterTeamName,
-			VictimTeamName: row.VictimTeamName, TargetName: row.TargetName,
-			Points: row.Points, CreatedAt: row.CreatedAt.Time,
-		})
+		out.Submissions = append(out.Submissions, submissionFromListRow(row))
 	}
 	return out, nil
+}
+
+func submissionFromRow(row db.GetSubmissionViewRow) realtime.Submission {
+	return realtime.Submission{
+		ID: row.ID, RoundSeq: row.RoundSeq,
+		SubmitterTeamID: row.SubmitterTeamID, SubmitterTeamName: row.SubmitterTeamName,
+		VictimTeamName: row.VictimTeamName, TargetName: row.TargetName,
+		Points: row.Points, CreatedAt: row.CreatedAt.Time,
+	}
+}
+
+func submissionFromListRow(row db.ListRecentSubmissionsRow) realtime.Submission {
+	return realtime.Submission{
+		ID: row.ID, RoundSeq: row.RoundSeq,
+		SubmitterTeamID: row.SubmitterTeamID, SubmitterTeamName: row.SubmitterTeamName,
+		VictimTeamName: row.VictimTeamName, TargetName: row.TargetName,
+		Points: row.Points, CreatedAt: row.CreatedAt.Time,
+	}
+}
+
+func (h *Handlers) publishSubmission(ctx context.Context, eventID, submissionID int64) {
+	if h.hub == nil {
+		return
+	}
+	row, err := h.q.GetSubmissionView(ctx, submissionID)
+	if err != nil {
+		h.log.Warn("publish submission failed", "event_id", eventID, "submission_id", submissionID, "error", err)
+		return
+	}
+	h.hub.Publish(eventID, "submissions", realtime.Submissions{Submissions: []realtime.Submission{submissionFromRow(row)}})
 }
 
 func (h *Handlers) bulletinsSnapshot(ctx context.Context, eventID int64) (realtime.Bulletins, error) {
@@ -309,14 +334,7 @@ func (h *Handlers) bulletinsSnapshot(ctx context.Context, eventID int64) (realti
 	}
 	out := realtime.Bulletins{Bulletins: make([]realtime.Bulletin, 0, len(rows))}
 	for _, row := range rows {
-		out.Bulletins = append(out.Bulletins, bulletinFromRow(row))
+		out.Bulletins = append(out.Bulletins, publishedBulletinFromRow(row))
 	}
 	return out, nil
-}
-
-func bulletinFromRow(row db.Bulletin) realtime.Bulletin {
-	return realtime.Bulletin{
-		ID: row.ID, Title: row.Title, Body: row.Body, Severity: row.Severity,
-		PublishedAt: row.PublishedAt.Time,
-	}
 }

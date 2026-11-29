@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/target"
 )
@@ -56,6 +57,7 @@ type ServiceConfig struct {
 	Runtime     Runtime
 	Ports       PortPool
 	Concurrency int
+	Publisher   *realtime.Publisher
 }
 
 type Service struct {
@@ -67,6 +69,7 @@ type Service struct {
 	concurrency int
 	locks       sync.Map
 	resetLocks  sync.Map
+	pub         *realtime.Publisher
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -79,6 +82,7 @@ func NewService(cfg ServiceConfig) *Service {
 	return &Service{
 		pool: cfg.Pool, q: db.New(cfg.Pool), rt: cfg.Runtime,
 		ports: cfg.Ports, log: cfg.Logger, concurrency: cfg.Concurrency,
+		pub: cfg.Publisher,
 	}
 }
 
@@ -164,6 +168,25 @@ func (s *Service) List(ctx context.Context, eventID int64) ([]GameboxView, error
 	return out, nil
 }
 
+func (s *Service) publishGameboxes(ctx context.Context, eventID int64) {
+	if s.pub == nil || eventID <= 0 {
+		return
+	}
+	views, err := s.List(ctx, eventID)
+	if err != nil {
+		s.log.Warn("publish gameboxes failed", "event_id", eventID, "error", err)
+		return
+	}
+	out := realtime.Gameboxes{Gameboxes: make([]realtime.GameboxState, 0, len(views))}
+	for _, v := range views {
+		out.Gameboxes = append(out.Gameboxes, realtime.GameboxState{
+			ID: v.ID, TeamID: v.TeamID, TeamName: v.TeamName,
+			TargetID: v.TargetID, TargetName: v.TargetName, Status: v.Status,
+		})
+	}
+	s.pub.Publish(eventID, "gameboxes", out)
+}
+
 func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport, error) {
 	unlock, err := s.lockEvent(ctx, eventID)
 	if err != nil {
@@ -181,6 +204,9 @@ func (s *Service) ProvisionLocked(ctx context.Context, eventID int64) (Provision
 }
 
 func (s *Service) provisionLocked(ctx context.Context, eventID int64) (ProvisionReport, error) {
+	// Provision is the worker path and ProvisionLocked the round path; both end
+	// here, so the status publish lives here rather than in either wrapper.
+	defer s.publishGameboxes(ctx, eventID)
 	var report ProvisionReport
 	ev, err := s.q.GetEvent(ctx, eventID)
 	if err != nil {
@@ -330,6 +356,14 @@ func (s *Service) WriteFile(ctx context.Context, gameboxID int64, path string, c
 
 func (s *Service) MarkError(ctx context.Context, gameboxID int64, cause error) {
 	s.failGamebox(gameboxID, cause)
+	if s.pub == nil {
+		return
+	}
+	gb, err := s.q.GetGamebox(ctx, gameboxID)
+	if err != nil {
+		return
+	}
+	s.publishGameboxes(ctx, gb.EventID)
 }
 
 // provisionOne drives one gamebox row to running. It reports whether this call
@@ -674,6 +708,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	if err != nil {
 		return ResetResult{}, err
 	}
+	defer s.publishGameboxes(ctx, claimed.EventID)
 
 	unlock, err := s.lockEvent(ctx, claimed.EventID)
 	if err != nil {
@@ -792,6 +827,7 @@ func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (Tea
 		return report, err
 	}
 	defer unlock()
+	defer s.publishGameboxes(ctx, eventID)
 
 	boxes, err := s.q.ListGameboxesByEvent(ctx, eventID)
 	if err != nil {
@@ -877,6 +913,7 @@ func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileR
 		return report, err
 	}
 	defer unlock()
+	defer s.publishGameboxes(ctx, eventID)
 
 	boxes, err := s.q.ListGameboxesWithContainersByEvent(ctx, eventID)
 	if err != nil {

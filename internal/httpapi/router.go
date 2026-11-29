@@ -88,6 +88,7 @@ func New(deps Deps) http.Handler {
 
 		r.Get("/events/current", h.currentEvent)
 		r.Get("/events/{id}/scoreboard", h.scoreboard)
+		r.Get("/events/{id}/bulletins", h.listPublicBulletins)
 		r.Get("/events/{id}/scores/history", h.scoreHistory)
 		r.Post("/submissions", h.requireSession(h.submitFlag))
 		r.Get("/me/gameboxes", h.requireSession(h.myGameboxes))
@@ -124,6 +125,11 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{id}/gameboxes/provision", h.requireSession(h.provisionGameboxes))
 			r.Post("/events/{id}/gameboxes/reconcile", h.requireSession(h.reconcileGameboxes))
 			r.Post("/gameboxes/{id}/reset", h.requireSession(h.resetGamebox))
+			r.Get("/events/{id}/bulletins", h.requireSession(h.listAdminBulletins))
+			r.Post("/events/{id}/bulletins", h.requireSession(h.createBulletin))
+			r.Patch("/events/{id}/bulletins/{bulletinID}", h.requireSession(h.updateBulletin))
+			r.Delete("/events/{id}/bulletins/{bulletinID}", h.requireSession(h.deleteBulletin))
+			r.Post("/events/{id}/bulletins/{bulletinID}/publish", h.requireSession(h.publishBulletinHandler))
 		})
 	})
 

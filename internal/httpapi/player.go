@@ -69,6 +69,12 @@ func (h *Handlers) submitFlag(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("submit flag failed", "event_id", ev.ID, "team_id", team.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 	default:
+		h.publishSubmission(r.Context(), ev.ID, res.SubmissionID)
+		if h.hub != nil {
+			if snapshot, err := h.scoreboardSnapshot(r.Context(), ev.ID); err == nil {
+				h.hub.Publish(ev.ID, "scoreboard", snapshot)
+			}
+		}
 		writeJSON(w, http.StatusCreated, res)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/scoring"
 	"github.com/decimo/shrike/internal/store/db"
 )
@@ -68,6 +69,8 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	if err := e.persistSnapshots(ctx, roundRow, result); err != nil {
 		return err
 	}
+	e.publishRound(ctx, p.EventID)
+	e.publishScoreboard(ctx, ev, roundRow)
 	if err := e.scheduleNextRound(ctx, roundRow); err != nil {
 		return err
 	}
@@ -116,6 +119,28 @@ func (e *Engine) scheduleNextRound(ctx context.Context, roundRow db.Round) error
 		}
 		return enqueueStartUnlessPending(ctx, q, roundRow.EventID, next.Seq)
 	})
+}
+
+func (e *Engine) publishScoreboard(ctx context.Context, ev db.Event, roundRow db.Round) {
+	if e.pub == nil {
+		return
+	}
+	rules, err := event.ParseRules(ev.Rules)
+	if err != nil {
+		rules = event.DefaultRules()
+	}
+	rows, err := e.q.ListLatestSnapshots(ctx, ev.ID)
+	if err != nil {
+		return
+	}
+	out := realtime.Scoreboard{RoundSeq: roundRow.Seq, Mode: rules.AttackMode, Scores: []realtime.ScoreRow{}}
+	for _, row := range rows {
+		out.Scores = append(out.Scores, realtime.ScoreRow{
+			TeamID: row.TeamID, TeamName: row.TeamName,
+			Attack: row.AttackPoints, Total: row.CumulativeTotal, Rank: row.Rank,
+		})
+	}
+	e.pub.Publish(ev.ID, "scoreboard", out)
 }
 
 func (e *Engine) waitForChecks(ctx context.Context, ev db.Event, roundRow db.Round) error {

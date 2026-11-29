@@ -10,6 +10,7 @@ import (
 
 	"github.com/decimo/shrike/internal/checker"
 	"github.com/decimo/shrike/internal/event"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/store/db"
 )
 
@@ -113,6 +114,11 @@ func (e *Engine) recordCheck(ctx context.Context, p CheckPayload, result checker
 	}); err != nil {
 		return fmt.Errorf("记录检查结果失败: %w", err)
 	}
+	e.pub.Publish(p.EventID, "gameboxes", realtime.Gameboxes{
+		Checks: []realtime.CheckState{{
+			GameboxID: p.GameboxID, Status: string(result.Status), CheckedAt: time.Now().UTC(),
+		}},
+	})
 	return nil
 }
 

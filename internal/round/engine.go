@@ -18,6 +18,7 @@ import (
 	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
+	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/store/db"
 )
 
@@ -32,6 +33,7 @@ type Config struct {
 	SettleTimeout             time.Duration
 	CheckGlobalConcurrency    int
 	CheckPerTargetConcurrency int
+	Publisher                 *realtime.Publisher
 }
 
 type Engine struct {
@@ -45,6 +47,7 @@ type Engine struct {
 	checkTimeout  time.Duration
 	settleTimeout time.Duration
 	limiter       *checker.Limiter
+	pub           *realtime.Publisher
 }
 
 func New(cfg Config) *Engine {
@@ -63,6 +66,7 @@ func New(cfg Config) *Engine {
 		checkerDir: cfg.CheckerDir, publicHost: cfg.PublicHost,
 		checkTimeout: cfg.CheckTimeout, settleTimeout: cfg.SettleTimeout,
 		limiter: checker.NewLimiter(cfg.CheckGlobalConcurrency, cfg.CheckPerTargetConcurrency),
+		pub:     cfg.Publisher,
 	}
 }
 
@@ -178,6 +182,7 @@ func (e *Engine) HandleStartJob(ctx context.Context, payload json.RawMessage) er
 		}
 	}
 	e.audit(ctx, p.EventID, roundRow.ID, "round.started", map[string]any{"seq": roundRow.Seq, "gameboxes": len(details)})
+	e.publishRound(ctx, p.EventID)
 	return nil
 }
 
@@ -313,4 +318,34 @@ func (e *Engine) audit(ctx context.Context, eventID, roundID int64, action strin
 	}); err != nil {
 		e.log.Error("round audit insert failed", "event_id", eventID, "round_id", roundID, "error", err)
 	}
+}
+
+func roundTimePtr(v pgtype.Timestamptz) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := v.Time
+	return &t
+}
+
+// publishRound sends the current round state. A settle or pause can race the
+// read, so the caller re-reads instead of trusting an older row.
+func (e *Engine) publishRound(ctx context.Context, eventID int64) {
+	if e.pub == nil {
+		return
+	}
+	ev, err := e.q.GetEvent(ctx, eventID)
+	if err != nil {
+		return
+	}
+	var info *realtime.RoundInfo
+	row, err := e.q.GetLatestRound(ctx, eventID)
+	if err == nil && (row.Status == "running" || row.Status == "settling") {
+		info = &realtime.RoundInfo{
+			ID: row.ID, Seq: row.Seq, Status: row.Status,
+			StartedAt: roundTimePtr(row.StartedAt), EndedAt: roundTimePtr(row.EndedAt),
+			PausedAt: roundTimePtr(row.PausedAt),
+		}
+	}
+	e.pub.Publish(eventID, "round", realtime.Round{EventStatus: ev.Status, Round: info})
 }
