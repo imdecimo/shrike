@@ -64,14 +64,12 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since, _ := strconv.ParseUint(r.URL.Query().Get("since"), 10, 64)
-	screen := false
 	if token := r.URL.Query().Get("token"); token != "" {
 		ev, err := h.q.GetEventByScreenToken(r.Context(), token)
 		if err != nil || ev.ID != eventID {
 			writeError(w, http.StatusUnauthorized, "bad_screen_token", "大屏凭证无效")
 			return
 		}
-		screen = true
 	} else {
 		su, ok := sessionFrom(r.Context())
 		if !ok {
@@ -89,7 +87,7 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if !screen && !staffRole(role) {
+		if !staffRole(role) {
 			topics = removeTopic(topics, "gameboxes")
 			if len(topics) == 0 {
 				writeError(w, http.StatusForbidden, "forbidden", "无权订阅该赛事")
@@ -112,7 +110,7 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	conn.SetReadLimit(1024)
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error {
