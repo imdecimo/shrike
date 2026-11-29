@@ -17,6 +17,19 @@ WHERE id = (
 )
 RETURNING *;
 
+-- name: ClaimJobOfKinds :one
+UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
+    attempts=attempts+1, updated_at=now()
+WHERE id = (
+    SELECT id FROM jobs
+    WHERE status='pending' AND run_at <= now()
+      AND kind = ANY(sqlc.arg(kinds)::text[])
+    ORDER BY run_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING *;
+
 -- name: CompleteJob :exec
 UPDATE jobs SET status='done', locked_by=NULL, locked_at=NULL, last_error='', updated_at=now()
 WHERE id=$1;

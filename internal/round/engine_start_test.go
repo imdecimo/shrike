@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,5 +200,133 @@ func TestHandleStartJobSkipsChecksForBoxesThatFailFlagInjection(t *testing.T) {
 	}
 	if status != "error" {
 		t.Fatalf("broken gamebox status = %q, want error", status)
+	}
+}
+
+func TestHandleStartJobLeavesRoundScheduledWhenPaused(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "paused", "file")
+	ctx := context.Background()
+	payload, _ := json.Marshal(StartPayload{EventID: eventID, Seq: 1})
+	if err := env.engine.HandleStartJob(ctx, payload); err != nil {
+		t.Fatalf("HandleStartJob: %v", err)
+	}
+	var status string
+	if err := env.pool.QueryRow(ctx,
+		`SELECT status FROM rounds WHERE event_id=$1 AND seq=1`, eventID).Scan(&status); err != nil {
+		t.Fatalf("load round: %v", err)
+	}
+	if status != "scheduled" {
+		t.Fatalf("round status = %q, want scheduled", status)
+	}
+	var jobs, boxes int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE (payload->>'event_id')::bigint=$1
+		 AND kind IN ('round.start','round.settle','checker.check','gamebox.provision')`,
+		eventID).Scan(&jobs); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if jobs != 0 {
+		t.Fatalf("paused start enqueued %d jobs, want 0", jobs)
+	}
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM gameboxes WHERE event_id=$1`, eventID).Scan(&boxes); err != nil {
+		t.Fatalf("count gameboxes: %v", err)
+	}
+	if boxes != 0 {
+		t.Fatalf("paused start provisioned %d gameboxes, want 0", boxes)
+	}
+}
+
+func TestHandleStartJobDoesNotRecreateErrorBoxOnLaterRound(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	if _, err := env.engine.gameboxes.Provision(ctx, eventID); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	round1, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateRound 1: %v", err)
+	}
+	start1, _ := json.Marshal(StartPayload{EventID: eventID, Seq: 1})
+	if err := env.engine.HandleStartJob(ctx, start1); err != nil {
+		t.Fatalf("Start round 1: %v", err)
+	}
+	var boxID int64
+	var containerID pgtype.Text
+	if err := env.pool.QueryRow(ctx,
+		`SELECT id, container_id FROM gameboxes WHERE event_id=$1`, eventID).Scan(&boxID, &containerID); err != nil {
+		t.Fatalf("load gamebox: %v", err)
+	}
+	if !containerID.Valid {
+		t.Fatalf("provisioned gamebox has no container id")
+	}
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE gameboxes SET status='error' WHERE id=$1`, boxID); err != nil {
+		t.Fatalf("mark error: %v", err)
+	}
+	if err := env.fake.RemoveContainer(containerID.String); err != nil {
+		t.Fatalf("remove fake container: %v", err)
+	}
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE rounds SET status='settled', ended_at=now() WHERE id=$1`, round1.ID); err != nil {
+		t.Fatalf("settle round 1: %v", err)
+	}
+	createCalls := env.fake.CreateCalls()
+
+	if _, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 2,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		t.Fatalf("CreateRound 2: %v", err)
+	}
+	start2, _ := json.Marshal(StartPayload{EventID: eventID, Seq: 2})
+	if err := env.engine.HandleStartJob(ctx, start2); err != nil {
+		t.Fatalf("Start round 2: %v", err)
+	}
+	if got := env.fake.CreateCalls(); got != createCalls {
+		t.Fatalf("round 2 created %d containers, want 0 (calls %d -> %d)", got-createCalls, createCalls, got)
+	}
+	var status string
+	if err := env.pool.QueryRow(ctx, `SELECT status FROM gameboxes WHERE id=$1`, boxID).Scan(&status); err != nil {
+		t.Fatalf("load gamebox status: %v", err)
+	}
+	if status != "error" {
+		t.Fatalf("gamebox status = %q, want error after later round", status)
+	}
+}
+
+func TestHandleStartJobRedactsFlagFromPutError(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "checker")
+	checkerScript(t, env.engine.checkerDir, "check.sh",
+		"#!/bin/sh\nif [ \"$1\" = \"put\" ]; then\n  echo \"$AWD_FLAG\" >&2\n  echo \"$AWD_FLAG\"\n  exit 2\nfi\nexit 0\n")
+	ctx := context.Background()
+	if _, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		t.Fatalf("CreateRound: %v", err)
+	}
+	payload, _ := json.Marshal(StartPayload{EventID: eventID, Seq: 1})
+	if err := env.engine.HandleStartJob(ctx, payload); err != nil {
+		t.Fatalf("HandleStartJob: %v", err)
+	}
+	var lastError string
+	var ciphertext []byte
+	if err := env.pool.QueryRow(ctx,
+		`SELECT last_error, current_flag_ciphertext FROM gameboxes WHERE event_id=$1`, eventID).Scan(&lastError, &ciphertext); err != nil {
+		t.Fatalf("load gamebox: %v", err)
+	}
+	plain, err := env.engine.keyring.Generator("flag").Decrypt(ciphertext)
+	if err != nil || plain == "" {
+		t.Fatalf("decrypt flag = %q, %v", plain, err)
+	}
+	if strings.Contains(lastError, plain) {
+		t.Fatalf("last_error leaked the flag: %q", lastError)
+	}
+	if !strings.Contains(lastError, "[REDACTED]") {
+		t.Fatalf("last_error = %q, want [REDACTED]", lastError)
 	}
 }

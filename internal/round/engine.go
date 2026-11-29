@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -82,9 +84,9 @@ func (e *Engine) HandleStartJob(ctx context.Context, payload json.RawMessage) er
 	if err != nil {
 		return err
 	}
-	if ev.Status != string(event.StatusRunning) {
-		return nil
-	}
+	// Create the round before any status gate: if the event is paused while this
+	// job is in flight, a scheduled round is left behind for ResumeTx to re-arm
+	// instead of stranding the event with no round at all.
 	roundRow, err := e.q.CreateRound(ctx, db.CreateRoundParams{
 		EventID: p.EventID, Seq: p.Seq,
 		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
@@ -95,13 +97,49 @@ func (e *Engine) HandleStartJob(ctx context.Context, payload json.RawMessage) er
 	if roundRow.Status == "settled" || roundRow.Status == "aborted" {
 		return nil
 	}
-	if _, err := e.gameboxes.ProvisionLocked(ctx, p.EventID); err != nil {
-		return err
+	if ev.Status != string(event.StatusRunning) {
+		return nil
 	}
-	if _, err := e.q.StartRound(ctx, db.StartRoundParams{
-		ID: roundRow.ID, DurationSeconds: ev.RoundDurationSeconds,
+	// Only the first round provisions. Later rounds must not resurrect boxes a
+	// referee deliberately left error/stopped; a reset is the explicit repair.
+	if p.Seq == 1 {
+		report, err := e.gameboxes.ProvisionLocked(ctx, p.EventID)
+		if err != nil {
+			if report.Created+report.Skipped == 0 {
+				return err
+			}
+			e.log.Warn("round start continuing with failed gameboxes",
+				"event_id", p.EventID, "seq", p.Seq,
+				"created", report.Created, "skipped", report.Skipped, "failed", report.Failed, "error", err)
+		}
+	}
+	// Re-check the status while holding the event row share lock. A pause that
+	// committed after the read above either waits for this transaction or wins
+	// the lock first; in both cases StartRound only runs while the event is
+	// still running.
+	started := false
+	if err := e.inTx(ctx, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		status, err := q.GetEventStatusForShare(ctx, p.EventID)
+		if err != nil {
+			return err
+		}
+		if status != string(event.StatusRunning) {
+			return nil
+		}
+		rows, err := q.StartRound(ctx, db.StartRoundParams{
+			ID: roundRow.ID, DurationSeconds: ev.RoundDurationSeconds,
+		})
+		if err != nil {
+			return err
+		}
+		started = rows > 0
+		return nil
 	}); err != nil {
 		return err
+	}
+	if !started {
+		return nil
 	}
 	roundRow, err = e.q.GetRound(ctx, roundRow.ID)
 	if err != nil {
@@ -209,12 +247,21 @@ func (e *Engine) rotateOne(ctx context.Context, gen *flag.Generator, roundRow db
 		if !gb.HostPort.Valid {
 			return errors.New("实例没有宿主端口")
 		}
-		return chk.Put(ctx, checker.Input{
+		if err := chk.Put(ctx, checker.Input{
 			Host: e.publicHost, Port: int(gb.HostPort.Int32),
 			TeamID: detail.Team.ID, TeamName: detail.Team.Name,
 			TargetName: detail.Target.Name, Round: int(roundRow.Seq),
 			Flag: plain, Timeout: e.checkTimeout,
-		})
+		}); err != nil {
+			// The error may quote checker output containing the flag; redact it
+			// before it reaches last_error, logs or audit rows.
+			msg := err.Error()
+			if plain != "" {
+				msg = strings.ReplaceAll(msg, plain, "[REDACTED]")
+			}
+			return fmt.Errorf("%s", msg)
+		}
+		return nil
 	case "none":
 		return nil
 	default:

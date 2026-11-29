@@ -222,3 +222,37 @@ func TestWorkerShutdownRequeuesWithoutBackoff(t *testing.T) {
 		t.Fatalf("last_error = %q, want shutdown marker", row.LastError)
 	}
 }
+
+func TestWorkerClaimsOnlyConfiguredKinds(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	var calls int32
+	w := New(Config{
+		Pool: pool, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ID: "kind-worker", PollInterval: time.Millisecond, Concurrency: 1,
+		Kinds: []string{"mine"},
+		Handlers: map[string]Handler{
+			"mine": func(context.Context, json.RawMessage) error {
+				atomic.AddInt32(&calls, 1)
+				return nil
+			},
+		},
+	})
+	other := enqueue(t, q, "other", 3)
+	mine := enqueue(t, q, "mine", 3)
+	processed, err := w.ProcessOne(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessOne = %v, %v", processed, err)
+	}
+	if atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("handler calls = %d, want 1", calls)
+	}
+	gotMine, _ := q.GetJob(context.Background(), mine.ID)
+	gotOther, _ := q.GetJob(context.Background(), other.ID)
+	if gotMine.Status != "done" {
+		t.Fatalf("mine job = %s, want done", gotMine.Status)
+	}
+	if gotOther.Status != "pending" {
+		t.Fatalf("other job = %s, want pending (a different worker owns that kind)", gotOther.Status)
+	}
+}

@@ -6,7 +6,8 @@ RETURNING *;
 
 -- name: GetGameboxByFlagHash :one
 SELECT * FROM gameboxes
-WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3;
+WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3
+  AND status <> 'removed';
 
 -- name: ListValidSubmissionsByRound :many
 SELECT * FROM flag_submissions

@@ -10,6 +10,9 @@ SELECT * FROM rounds WHERE id=$1;
 -- name: GetRoundBySeq :one
 SELECT * FROM rounds WHERE event_id=$1 AND seq=$2;
 
+-- name: GetLatestRound :one
+SELECT * FROM rounds WHERE event_id=$1 ORDER BY seq DESC LIMIT 1;
+
 -- name: GetRunningRound :one
 SELECT * FROM rounds
 WHERE event_id=$1 AND status='running'

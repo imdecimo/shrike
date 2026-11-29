@@ -77,6 +77,45 @@ func (q *Queries) ClaimJob(ctx context.Context, lockedBy pgtype.Text) (Job, erro
 	return i, err
 }
 
+const claimJobOfKinds = `-- name: ClaimJobOfKinds :one
+UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
+    attempts=attempts+1, updated_at=now()
+WHERE id = (
+    SELECT id FROM jobs
+    WHERE status='pending' AND run_at <= now()
+      AND kind = ANY($2::text[])
+    ORDER BY run_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING id, kind, payload, run_at, status, attempts, max_attempts, locked_by, locked_at, last_error, created_at, updated_at
+`
+
+type ClaimJobOfKindsParams struct {
+	LockedBy pgtype.Text `json:"locked_by"`
+	Kinds    []string    `json:"kinds"`
+}
+
+func (q *Queries) ClaimJobOfKinds(ctx context.Context, arg ClaimJobOfKindsParams) (Job, error) {
+	row := q.db.QueryRow(ctx, claimJobOfKinds, arg.LockedBy, arg.Kinds)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Payload,
+		&i.RunAt,
+		&i.Status,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.LockedBy,
+		&i.LockedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const completeJob = `-- name: CompleteJob :exec
 UPDATE jobs SET status='done', locked_by=NULL, locked_at=NULL, last_error='', updated_at=now()
 WHERE id=$1

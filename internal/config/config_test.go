@@ -112,6 +112,29 @@ func TestLoadWorkerConcurrency(t *testing.T) {
 	}
 }
 
+func TestLoadCheckWorkerConcurrency(t *testing.T) {
+	setEnv(t, validEnv())
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.CheckWorkerConcurrency != 16 {
+		t.Fatalf("default check worker concurrency = %d, want 16", c.CheckWorkerConcurrency)
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "0")
+	if _, err := Load(); err == nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=0 should fail")
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "65")
+	if _, err := Load(); err == nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=65 should fail")
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "64")
+	if _, err := Load(); err != nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=64 error = %v", err)
+	}
+}
+
 func TestLoadSettleTimeout(t *testing.T) {
 	setEnv(t, validEnv())
 	c, err := Load()

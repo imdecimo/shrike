@@ -14,6 +14,7 @@ import (
 const getGameboxByFlagHash = `-- name: GetGameboxByFlagHash :one
 SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes
 WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3
+  AND status <> 'removed'
 `
 
 type GetGameboxByFlagHashParams struct {

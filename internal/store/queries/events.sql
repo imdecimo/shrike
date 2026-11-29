@@ -6,6 +6,9 @@ RETURNING *;
 -- name: GetEvent :one
 SELECT * FROM events WHERE id = $1;
 
+-- name: GetEventStatusForShare :one
+SELECT status FROM events WHERE id=$1 FOR SHARE;
+
 -- name: ListEvents :many
 SELECT * FROM events ORDER BY created_at DESC;
 

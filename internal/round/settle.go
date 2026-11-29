@@ -32,15 +32,12 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	if err != nil {
 		return err
 	}
-	if ev.Status == string(event.StatusPaused) {
-		return nil
-	}
 	roundRow, err := e.q.GetRound(ctx, p.RoundID)
 	if err != nil {
 		return err
 	}
 	if roundRow.Status == "settled" {
-		return e.scheduleNextRound(ctx, ev, roundRow)
+		return e.scheduleNextRound(ctx, roundRow)
 	}
 	if roundRow.Status == "aborted" {
 		return nil
@@ -71,11 +68,7 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	if err := e.persistSnapshots(ctx, roundRow, result); err != nil {
 		return err
 	}
-	current, err := e.q.GetEvent(ctx, p.EventID)
-	if err != nil {
-		return err
-	}
-	if err := e.scheduleNextRound(ctx, current, roundRow); err != nil {
+	if err := e.scheduleNextRound(ctx, roundRow); err != nil {
 		return err
 	}
 	e.audit(ctx, p.EventID, roundRow.ID, "round.settled", map[string]any{
@@ -86,8 +79,9 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 
 // scheduleNextRound marks the round settled and chains its successor in one
 // transaction, so a retry cannot leave a settled round without a next round.
-// It is also the reconcile path for an already settled round.
-func (e *Engine) scheduleNextRound(ctx context.Context, ev db.Event, roundRow db.Round) error {
+// It is also the reconcile path for an already settled round. Settling is not
+// gated on the event status; only creating the successor is.
+func (e *Engine) scheduleNextRound(ctx context.Context, roundRow db.Round) error {
 	return e.inTx(ctx, func(tx pgx.Tx) error {
 		q := db.New(tx)
 		if roundRow.Status != "settled" {
@@ -99,7 +93,13 @@ func (e *Engine) scheduleNextRound(ctx context.Context, ev db.Event, roundRow db
 				return nil
 			}
 		}
-		if ev.Status != string(event.StatusRunning) {
+		// Read the status under the share lock so a pause/finish that commits
+		// after the handler's pre-read still prevents the next round.
+		status, err := q.GetEventStatusForShare(ctx, roundRow.EventID)
+		if err != nil {
+			return err
+		}
+		if status != string(event.StatusRunning) {
 			return nil
 		}
 		next, err := q.CreateRound(ctx, db.CreateRoundParams{
@@ -112,17 +112,7 @@ func (e *Engine) scheduleNextRound(ctx context.Context, ev db.Event, roundRow db
 		if next.Status != "scheduled" {
 			return nil
 		}
-		pending, err := q.CountPendingStartJobs(ctx, db.CountPendingStartJobsParams{
-			EventID: roundRow.EventID, Seq: next.Seq,
-		})
-		if err != nil {
-			return err
-		}
-		if pending > 0 {
-			return nil
-		}
-		_, err = EnqueueStart(ctx, q, roundRow.EventID, next.Seq, time.Now().UTC())
-		return err
+		return enqueueStartUnlessPending(ctx, q, roundRow.EventID, next.Seq)
 	})
 }
 

@@ -144,3 +144,66 @@ func TestFinishTxEnqueuesImmediateSettle(t *testing.T) {
 		t.Fatalf("finish did not clear paused_at")
 	}
 }
+
+func TestResumeTxReArmsScheduledRound(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	if _, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		t.Fatalf("CreateRound: %v", err)
+	}
+	tx, _ := env.pool.Begin(ctx)
+	if err := ResumeTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("ResumeTx: %v", err)
+	}
+	commitTx(t, ctx, tx)
+	var starts int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE kind='round.start' AND status='pending'
+		 AND (payload->>'event_id')::bigint=$1 AND (payload->>'seq')::int=1`, eventID).Scan(&starts); err != nil {
+		t.Fatalf("count start jobs: %v", err)
+	}
+	if starts != 1 {
+		t.Fatalf("pending round.start jobs = %d, want 1", starts)
+	}
+}
+
+func TestResumeTxCreatesNextRoundAfterSettled(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	round1, err := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateRound: %v", err)
+	}
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE rounds SET status='settled', ended_at=now() WHERE id=$1`, round1.ID); err != nil {
+		t.Fatalf("settle round: %v", err)
+	}
+	tx, _ := env.pool.Begin(ctx)
+	if err := ResumeTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("ResumeTx: %v", err)
+	}
+	commitTx(t, ctx, tx)
+	var status string
+	if err := env.pool.QueryRow(ctx,
+		`SELECT status FROM rounds WHERE event_id=$1 AND seq=2`, eventID).Scan(&status); err != nil {
+		t.Fatalf("load next round: %v", err)
+	}
+	if status != "scheduled" {
+		t.Fatalf("next round status = %q, want scheduled", status)
+	}
+	var starts int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE kind='round.start' AND status='pending'
+		 AND (payload->>'event_id')::bigint=$1 AND (payload->>'seq')::int=2`, eventID).Scan(&starts); err != nil {
+		t.Fatalf("count start jobs: %v", err)
+	}
+	if starts != 1 {
+		t.Fatalf("pending round.start jobs = %d, want 1", starts)
+	}
+}

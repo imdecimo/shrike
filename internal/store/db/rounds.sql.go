@@ -62,6 +62,28 @@ func (q *Queries) EndRoundNow(ctx context.Context, id int64) error {
 	return err
 }
 
+const getLatestRound = `-- name: GetLatestRound :one
+SELECT id, event_id, seq, status, planned_start_at, started_at, ended_at, paused_at, created_at, updated_at FROM rounds WHERE event_id=$1 ORDER BY seq DESC LIMIT 1
+`
+
+func (q *Queries) GetLatestRound(ctx context.Context, eventID int64) (Round, error) {
+	row := q.db.QueryRow(ctx, getLatestRound, eventID)
+	var i Round
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.Seq,
+		&i.Status,
+		&i.PlannedStartAt,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.PausedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getPausedRoundForUpdate = `-- name: GetPausedRoundForUpdate :one
 SELECT id, event_id, seq, status, planned_start_at, started_at, ended_at, paused_at, created_at, updated_at FROM rounds
 WHERE event_id=$1 AND status='running' AND paused_at IS NOT NULL

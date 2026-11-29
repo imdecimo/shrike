@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -164,24 +165,50 @@ func main() {
 			"missing", report.Missing, "errors", report.Errors, "orphans", len(report.Orphans))
 	}
 
-	jobWorker := worker.New(worker.Config{
+	// Checks are independent of the container lifecycle: a slow checker must
+	// not starve provisioning or round chaining, and vice versa. Both workers
+	// share the pool but claim only their own job kinds.
+	gameWorker := worker.New(worker.Config{
 		Pool: pool, Logger: logger,
-		Concurrency:  cfg.WorkerConcurrency,
-		PollInterval: time.Second,
-		Lease:        time.Minute,
+		Concurrency:         cfg.WorkerConcurrency,
+		PollInterval:        time.Second,
+		Lease:               time.Minute,
+		SkipRequeueOrphaned: true,
+		Kinds: []string{
+			gamebox.JobKindProvision, gamebox.JobKindStop, gamebox.JobKindTeardown,
+			round.JobKindRoundStart, round.JobKindRoundSettle,
+		},
 		Handlers: map[string]worker.Handler{
-			gamebox.JobKindProvision:  gameboxService.HandleProvisionJob,
-			gamebox.JobKindStop:       gameboxService.HandleTeardownJob,
-			gamebox.JobKindTeardown:   gameboxService.HandleTeardownJob,
-			round.JobKindRoundStart:   roundEngine.HandleStartJob,
-			round.JobKindRoundSettle:  roundEngine.HandleSettleJob,
+			gamebox.JobKindProvision: gameboxService.HandleProvisionJob,
+			gamebox.JobKindStop:      gameboxService.HandleTeardownJob,
+			gamebox.JobKindTeardown:  gameboxService.HandleTeardownJob,
+			round.JobKindRoundStart:  roundEngine.HandleStartJob,
+			round.JobKindRoundSettle: roundEngine.HandleSettleJob,
+		},
+	})
+	checkWorker := worker.New(worker.Config{
+		Pool: pool, Logger: logger,
+		Concurrency:         cfg.CheckWorkerConcurrency,
+		PollInterval:        time.Second,
+		Lease:               time.Minute,
+		SkipRequeueOrphaned: true,
+		Kinds:               []string{round.JobKindCheckerCheck},
+		Handlers: map[string]worker.Handler{
 			round.JobKindCheckerCheck: roundEngine.HandleCheckJob,
 		},
 	})
-	workerDone := make(chan struct{})
+	if err := gameWorker.RequeueOrphaned(appCtx); err != nil {
+		logger.Warn("requeue orphaned jobs failed", "error", err)
+	}
+	var workerWG sync.WaitGroup
+	workerWG.Add(2)
 	go func() {
-		defer close(workerDone)
-		jobWorker.Run(appCtx)
+		defer workerWG.Done()
+		gameWorker.Run(appCtx)
+	}()
+	go func() {
+		defer workerWG.Done()
+		checkWorker.Run(appCtx)
 	}()
 
 	<-appCtx.Done()
@@ -191,8 +218,13 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+	workersDone := make(chan struct{})
+	go func() {
+		workerWG.Wait()
+		close(workersDone)
+	}()
 	select {
-	case <-workerDone:
+	case <-workersDone:
 	case <-shutdownCtx.Done():
 		logger.Warn("worker shutdown timed out; in-flight jobs will be requeued after restart")
 	}

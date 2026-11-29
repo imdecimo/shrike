@@ -176,6 +176,17 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
 	return i, err
 }
 
+const getEventStatusForShare = `-- name: GetEventStatusForShare :one
+SELECT status FROM events WHERE id=$1 FOR SHARE
+`
+
+func (q *Queries) GetEventStatusForShare(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getEventStatusForShare, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const listEvents = `-- name: ListEvents :many
 SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events ORDER BY created_at DESC
 `

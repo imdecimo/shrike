@@ -58,11 +58,6 @@ func (e *Engine) HandleCheckJob(ctx context.Context, payload json.RawMessage) er
 	if err != nil {
 		return e.recordCheck(ctx, p, checker.Result{Status: checker.StatusError, Message: err.Error()}, 1)
 	}
-	release, err := e.limiter.Acquire(ctx, detail.Target.ID)
-	if err != nil {
-		return err
-	}
-	defer release()
 
 	attempts := rules.CheckerRetries + 1
 	grace := time.Duration(rules.CheckerGraceSeconds) * time.Second
@@ -75,12 +70,19 @@ func (e *Engine) HandleCheckJob(ctx context.Context, payload json.RawMessage) er
 	}
 	var last checker.Result
 	for attempt := 1; attempt <= attempts; attempt++ {
+		// Hold a limiter slot only while the checker actually runs. Sleeping
+		// between attempts must not consume check capacity.
+		release, err := e.limiter.Acquire(ctx, detail.Target.ID)
+		if err != nil {
+			return err
+		}
 		last = chk.Check(ctx, checker.Input{
 			Host: e.publicHost, Port: int(detail.Gamebox.HostPort.Int32),
 			TeamID: detail.Team.ID, TeamName: detail.Team.Name,
 			TargetName: detail.Target.Name, Round: int(roundRow.Seq),
 			Flag: flagPlain, Timeout: e.checkTimeout,
 		})
+		release()
 		if flagPlain != "" {
 			last.Stderr = strings.ReplaceAll(last.Stderr, flagPlain, "[REDACTED]")
 			last.Message = strings.ReplaceAll(last.Message, flagPlain, "[REDACTED]")
@@ -115,8 +117,9 @@ func (e *Engine) recordCheck(ctx context.Context, p CheckPayload, result checker
 }
 
 func truncateMessage(raw string) string {
-	if len(raw) <= 1024 {
+	runes := []rune(raw)
+	if len(runes) <= 1024 {
 		return raw
 	}
-	return raw[:1024]
+	return string(runes[:1024])
 }

@@ -1,6 +1,7 @@
 package round
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -38,6 +39,7 @@ func TestThreeRoundSimulation(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
+	var previousBlueHash []byte
 	for seq := int32(1); seq <= 3; seq++ {
 		roundRow, err := env.q.CreateRound(ctx, db.CreateRoundParams{
 			EventID: eventID, Seq: seq,
@@ -75,6 +77,10 @@ func TestThreeRoundSimulation(t *testing.T) {
 		if blueGamebox == 0 || redGamebox == 0 || len(blueHash) == 0 {
 			t.Fatalf("missing gamebox/flag for round %d", seq)
 		}
+		if previousBlueHash != nil && bytes.Equal(previousBlueHash, blueHash) {
+			t.Fatalf("round %d reused the previous round's flag hash", seq)
+		}
+		previousBlueHash = append([]byte(nil), blueHash...)
 		if _, err := env.q.InsertFlagSubmission(ctx, db.InsertFlagSubmissionParams{
 			EventID: eventID, RoundID: roundRow.ID, SubmitterTeamID: redID,
 			VictimGameboxID: blueGamebox, FlagHash: blueHash, Points: 50,
@@ -88,6 +94,30 @@ func TestThreeRoundSimulation(t *testing.T) {
 		settlePayload, _ := json.Marshal(SettlePayload{EventID: eventID, RoundID: roundRow.ID})
 		if err := env.engine.HandleSettleJob(ctx, settlePayload); err != nil {
 			t.Fatalf("Settle round %d: %v", seq, err)
+		}
+		var roundSnapshots int
+		if err := env.pool.QueryRow(ctx,
+			`SELECT count(*) FROM score_snapshots WHERE round_id=$1`, roundRow.ID).Scan(&roundSnapshots); err != nil {
+			t.Fatalf("count round %d snapshots: %v", seq, err)
+		}
+		if roundSnapshots != 2 {
+			t.Fatalf("round %d snapshots = %d, want 2", seq, roundSnapshots)
+		}
+		if seq == 2 {
+			var blueAfterTwo, redAfterTwo int
+			if err := env.pool.QueryRow(ctx,
+				`SELECT cumulative_total FROM score_snapshots WHERE round_id=$1 AND team_id=$2`,
+				roundRow.ID, blueID).Scan(&blueAfterTwo); err != nil {
+				t.Fatalf("load blue cumulative after round 2: %v", err)
+			}
+			if err := env.pool.QueryRow(ctx,
+				`SELECT cumulative_total FROM score_snapshots WHERE round_id=$1 AND team_id=$2`,
+				roundRow.ID, redID).Scan(&redAfterTwo); err != nil {
+				t.Fatalf("load red cumulative after round 2: %v", err)
+			}
+			if blueAfterTwo != 60 || redAfterTwo != 160 {
+				t.Fatalf("cumulative after round 2 = blue %d / red %d, want 60/160", blueAfterTwo, redAfterTwo)
+			}
 		}
 	}
 

@@ -94,7 +94,7 @@ func (h *Handlers) currentEvent(w http.ResponseWriter, r *http.Request) {
 type myGamebox struct {
 	ID         int64  `json:"id"`
 	TargetName string `json:"target_name"`
-	HostPort   int32  `json:"host_port"`
+	HostPort   *int32 `json:"host_port,omitempty"`
 	Status     string `json:"status"`
 	Flag       string `json:"flag,omitempty"`
 }
@@ -124,7 +124,11 @@ func (h *Handlers) myGameboxes(w http.ResponseWriter, r *http.Request) {
 	roundRow, roundErr := h.q.GetRunningRound(r.Context(), ev.ID)
 	out := make([]myGamebox, 0, len(rows))
 	for _, row := range rows {
-		item := myGamebox{ID: row.ID, TargetName: row.TargetName, HostPort: row.HostPort.Int32, Status: row.Status}
+		item := myGamebox{ID: row.ID, TargetName: row.TargetName, Status: row.Status}
+		if row.HostPort.Valid {
+			port := row.HostPort.Int32
+			item.HostPort = &port
+		}
 		// Plaintext only for this team's own boxes in the current round, and
 		// only when the event rules allow showing it.
 		if rules.ShowOwnFlag && roundErr == nil && row.CurrentFlagRound.Valid && row.CurrentFlagRound.Int64 == int64(roundRow.Seq) && len(row.CurrentFlagCiphertext) > 0 && h.flags != nil {

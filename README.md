@@ -192,11 +192,12 @@ M3 把 M2 的容器生命周期接成完整 AWD 比赛：按回合轮换 Flag、
 
 ### 回合
 
-- 默认回合计时 300 秒（事件配置 60–1800 秒）。`start` 入队 `round.start`，启动 `gamebox.provision` 后创建第 1 回合。
+- 默认回合计时 300 秒（事件配置 60–1800 秒）。`start` 同时入队 `gamebox.provision` 与 `round.start`；`round.start` 先创建 `scheduled` 回合行，再执行 provisioning（仅第 1 回合），校验赛事仍为 `running` 后启动回合。
 - 回合状态：`scheduled → running → settling → settled`；同一赛事最多一个进行中的回合。
-- `pause` 立即冻结回合计时并取消待执行的 `round.settle`；`resume` 按暂停时长顺延 `ended_at` 并重新入队；`finish` 立即结算当前回合且不创建下一回合。
-- 结算前等待 Checker 结果，默认最多 60 秒（`SETTLE_TIMEOUT_SECONDS`）；超时实例按 DOWN 计并写入 `check_results`。
-- 结算完成后若赛事仍 `running`，自动创建下一回合并入队 `round.start`。
+- `pause` 立即冻结回合计时并取消待执行的 `round.settle`；暂停期间到达的 `round.start` 只保留 `scheduled` 回合行而不启动，`resume` 会重新入队；`resume` 按暂停时长顺延 `ended_at` 并重新入队；若无暂停中的回合，`resume` 会按最新回合重新武装 `round.start`。`finish` 立即结算当前回合且不创建下一回合。
+- 结算前等待 Checker 结果，默认最多 60 秒（`SETTLE_TIMEOUT_SECONDS`，5–600）；超时实例按失败计并写入 `check_results.status='error'`。
+- 结算完成后若赛事仍 `running`，自动创建下一回合并入队 `round.start`；暂停/结束时仍会落定当前回合，只是不再创建下一回合。
+- `CHECK_WORKER_CONCURRENCY`（默认 16，1–64）控制 Checker 执行并发；容器/回合任务仍由 `WORKER_CONCURRENCY` 控制，两类任务独立消费同一队列。
 
 ### Flag
 

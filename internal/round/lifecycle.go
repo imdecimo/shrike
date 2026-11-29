@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/decimo/shrike/internal/store/db"
 )
@@ -49,18 +50,73 @@ func PauseTx(ctx context.Context, tx pgx.Tx, eventID int64) error {
 func ResumeTx(ctx context.Context, tx pgx.Tx, eventID int64) error {
 	q := db.New(tx)
 	roundRow, err := q.GetPausedRoundForUpdate(ctx, eventID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if err == nil {
+		resumed, err := q.ResumeRound(ctx, roundRow.ID)
+		if err != nil {
+			return err
+		}
+		runAt := resumed.EndedAt.Time
+		_, err = EnqueueSettle(ctx, q, eventID, roundRow.ID, runAt)
+		return err
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// No paused round: either pause landed while no round was live, or the
+	// round/start job was never armed. Re-arm what the start job would have
+	// done instead of leaving a running event without a round.
+	if _, err := q.GetRunningRoundForUpdate(ctx, eventID); err == nil {
+		return nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if _, err := q.GetSettlingRound(ctx, eventID); err == nil {
+		return nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	latest, err := q.GetLatestRound(ctx, eventID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return armStart(ctx, q, eventID, 1)
+	case err != nil:
+		return err
+	case latest.Status == "scheduled":
+		return enqueueStartUnlessPending(ctx, q, eventID, latest.Seq)
+	case latest.Status == "settled":
+		return armStart(ctx, q, eventID, latest.Seq+1)
+	default:
 		return nil
 	}
+}
+
+// armStart creates (or reuses) the scheduled round for seq and enqueues its
+// round.start job once.
+func armStart(ctx context.Context, q *db.Queries, eventID int64, seq int32) error {
+	created, err := q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: seq,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
 	if err != nil {
 		return err
 	}
-	resumed, err := q.ResumeRound(ctx, roundRow.ID)
+	if created.Status != "scheduled" {
+		return nil
+	}
+	return enqueueStartUnlessPending(ctx, q, eventID, created.Seq)
+}
+
+func enqueueStartUnlessPending(ctx context.Context, q *db.Queries, eventID int64, seq int32) error {
+	pending, err := q.CountPendingStartJobs(ctx, db.CountPendingStartJobsParams{
+		EventID: eventID, Seq: seq,
+	})
 	if err != nil {
 		return err
 	}
-	runAt := resumed.EndedAt.Time
-	_, err = EnqueueSettle(ctx, q, eventID, roundRow.ID, runAt)
+	if pending > 0 {
+		return nil
+	}
+	_, err = EnqueueStart(ctx, q, eventID, seq, time.Now().UTC())
 	return err
 }
 
