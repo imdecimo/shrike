@@ -2214,7 +2214,7 @@ describe('EventLivePage', () => {
     await waitFor(() => expect(screen.getByText(/第 3 回合/)).toBeInTheDocument())
   })
 
-  it('blocks non-staff and marks referees read-only', async () => {
+  it('blocks non-staff and labels referees as operators', async () => {
     auth.role = 'none'
     const first = renderPage()
     expect(await screen.findByText('无权访问')).toBeInTheDocument()
@@ -2457,7 +2457,7 @@ describe('InstanceMatrix', () => {
     expect(onReset).toHaveBeenCalledWith(9)
   })
 
-  it('hides write actions for referees', () => {
+  it('hides reset when canReset is false', () => {
     render(
       <InstanceMatrix
         boxes={[box({ id: 9 })]}
@@ -3390,7 +3390,7 @@ git commit -m "feat: add bulletin management panel"
 - 选手端：`/play`（我的靶机、自己的 Flag、提交/批量提交 Flag、自助重置、最近提交、公告）、`/play/team`（建队/入队/成员/改名）、`/play/scoreboard`（实时榜单）。
 - 选手只读取“可参与赛事”：`registration`/`ready`/`running`/`paused` 中最新一场；报名期即可建队/入队。
 - 批量提交 `POST /api/submissions/batch`（1–50 条，整批一个限流令牌）；自助重置 `POST /api/me/gameboxes/:id/reset`（仅在 `self_reset=cooldown` 时，60 秒冷却）。
-- 运维台：`/admin/events/:id/live`，Staff 专用；referee 只读，admin/platform_admin 可重置、对账、拉起、暂停/继续/结束、重算、加减分与公告。
+- 运维台：`/admin/events/:id/live`，Staff 专用；referee 可暂停/恢复、重置、重算、加减分；admin/platform_admin 额外可对账、拉起、结束与公告。
 - 实时数据走 `/api/ws`：选手订阅 `scoreboard,round,bulletins`；Staff 额外订阅 `gameboxes,submissions`。
 - 新增只读端点：`GET /api/player/event`、`GET /api/player/team`、`GET /api/admin/events/:id/rounds/:seq/adjustments`；`GET /api/me/submissions` 改为类型化字段。
 - 边界：审计查看与导出、备份、压测在 Plan 5；选手端不提供靶机重置（由裁判操作）。
