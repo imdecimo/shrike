@@ -119,6 +119,36 @@ func (q *Queries) DeleteEvent(ctx context.Context, id int64) error {
 	return err
 }
 
+const getCurrentEvent = `-- name: GetCurrentEvent :one
+SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events
+WHERE status IN ('running','paused')
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+func (q *Queries) GetCurrentEvent(ctx context.Context) (Event, error) {
+	row := q.db.QueryRow(ctx, getCurrentEvent)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Status,
+		&i.RegistrationMode,
+		&i.StartAt,
+		&i.EndAt,
+		&i.RoundDurationSeconds,
+		&i.Rules,
+		&i.FlagFormat,
+		&i.PublicScoreboard,
+		&i.ScreenToken,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getEvent = `-- name: GetEvent :one
 SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events WHERE id = $1
 `

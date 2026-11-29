@@ -213,6 +213,76 @@ func (q *Queries) ListGameboxesWithContainersByEvent(ctx context.Context, eventI
 	return items, nil
 }
 
+const listGameboxesWithFlagByTeam = `-- name: ListGameboxesWithFlagByTeam :many
+SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status, g.current_flag_ciphertext, g.current_flag_hash, g.current_flag_round, g.last_error, g.created_at, g.updated_at, tg.name AS target_name, tg.internal_port, t.name AS team_name
+FROM gameboxes g
+JOIN targets tg ON tg.id=g.target_id
+JOIN teams t ON t.id=g.team_id
+WHERE g.event_id=$1 AND g.team_id=$2 AND g.status <> 'removed'
+ORDER BY tg.order_index, tg.id
+`
+
+type ListGameboxesWithFlagByTeamParams struct {
+	EventID int64 `json:"event_id"`
+	TeamID  int64 `json:"team_id"`
+}
+
+type ListGameboxesWithFlagByTeamRow struct {
+	ID                    int64              `json:"id"`
+	EventID               int64              `json:"event_id"`
+	TeamID                int64              `json:"team_id"`
+	TargetID              int64              `json:"target_id"`
+	ContainerID           pgtype.Text        `json:"container_id"`
+	HostPort              pgtype.Int4        `json:"host_port"`
+	Status                string             `json:"status"`
+	CurrentFlagCiphertext []byte             `json:"current_flag_ciphertext"`
+	CurrentFlagHash       []byte             `json:"current_flag_hash"`
+	CurrentFlagRound      pgtype.Int8        `json:"current_flag_round"`
+	LastError             string             `json:"last_error"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	TargetName            string             `json:"target_name"`
+	InternalPort          int32              `json:"internal_port"`
+	TeamName              string             `json:"team_name"`
+}
+
+func (q *Queries) ListGameboxesWithFlagByTeam(ctx context.Context, arg ListGameboxesWithFlagByTeamParams) ([]ListGameboxesWithFlagByTeamRow, error) {
+	rows, err := q.db.Query(ctx, listGameboxesWithFlagByTeam, arg.EventID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGameboxesWithFlagByTeamRow
+	for rows.Next() {
+		var i ListGameboxesWithFlagByTeamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.TeamID,
+			&i.TargetID,
+			&i.ContainerID,
+			&i.HostPort,
+			&i.Status,
+			&i.CurrentFlagCiphertext,
+			&i.CurrentFlagHash,
+			&i.CurrentFlagRound,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TargetName,
+			&i.InternalPort,
+			&i.TeamName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGameboxesWithNames = `-- name: ListGameboxesWithNames :many
 SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status,
        g.last_error, g.created_at, g.updated_at,
@@ -339,5 +409,28 @@ type SetGameboxStoppedParams struct {
 
 func (q *Queries) SetGameboxStopped(ctx context.Context, arg SetGameboxStoppedParams) error {
 	_, err := q.db.Exec(ctx, setGameboxStopped, arg.ID, arg.ContainerID)
+	return err
+}
+
+const updateGameboxFlag = `-- name: UpdateGameboxFlag :exec
+UPDATE gameboxes
+SET current_flag_ciphertext=$2, current_flag_hash=$3, current_flag_round=$4, updated_at=now()
+WHERE id=$1
+`
+
+type UpdateGameboxFlagParams struct {
+	ID                    int64       `json:"id"`
+	CurrentFlagCiphertext []byte      `json:"current_flag_ciphertext"`
+	CurrentFlagHash       []byte      `json:"current_flag_hash"`
+	CurrentFlagRound      pgtype.Int8 `json:"current_flag_round"`
+}
+
+func (q *Queries) UpdateGameboxFlag(ctx context.Context, arg UpdateGameboxFlagParams) error {
+	_, err := q.db.Exec(ctx, updateGameboxFlag,
+		arg.ID,
+		arg.CurrentFlagCiphertext,
+		arg.CurrentFlagHash,
+		arg.CurrentFlagRound,
+	)
 	return err
 }

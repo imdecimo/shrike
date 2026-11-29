@@ -45,3 +45,8 @@ WHERE status='running';
 UPDATE jobs SET status='canceled', updated_at=now()
 WHERE status='pending' AND kind LIKE 'gamebox.%'
   AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint;
+
+-- name: CancelPendingJobsForEventKind :execrows
+UPDATE jobs SET status='canceled', updated_at=now()
+WHERE status='pending' AND kind=sqlc.arg(kind)
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint;

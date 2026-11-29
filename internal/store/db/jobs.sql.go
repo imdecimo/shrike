@@ -25,6 +25,25 @@ func (q *Queries) CancelPendingJobsForEvent(ctx context.Context, eventID int64) 
 	return result.RowsAffected(), nil
 }
 
+const cancelPendingJobsForEventKind = `-- name: CancelPendingJobsForEventKind :execrows
+UPDATE jobs SET status='canceled', updated_at=now()
+WHERE status='pending' AND kind=$1
+  AND (payload->>'event_id')::bigint = $2::bigint
+`
+
+type CancelPendingJobsForEventKindParams struct {
+	Kind    string `json:"kind"`
+	EventID int64  `json:"event_id"`
+}
+
+func (q *Queries) CancelPendingJobsForEventKind(ctx context.Context, arg CancelPendingJobsForEventKindParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelPendingJobsForEventKind, arg.Kind, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimJob = `-- name: ClaimJob :one
 UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
     attempts=attempts+1, updated_at=now()

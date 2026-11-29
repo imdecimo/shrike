@@ -20,6 +20,17 @@ type AuditLog struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type CheckResult struct {
+	ID        int64              `json:"id"`
+	RoundID   int64              `json:"round_id"`
+	GameboxID int64              `json:"gamebox_id"`
+	Status    string             `json:"status"`
+	Message   string             `json:"message"`
+	LatencyMs int32              `json:"latency_ms"`
+	Attempt   int32              `json:"attempt"`
+	CheckedAt pgtype.Timestamptz `json:"checked_at"`
+}
+
 type Event struct {
 	ID                   int64              `json:"id"`
 	Name                 string             `json:"name"`
@@ -43,6 +54,19 @@ type EventStaff struct {
 	UserID    int64              `json:"user_id"`
 	Role      string             `json:"role"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type FlagSubmission struct {
+	ID              int64              `json:"id"`
+	EventID         int64              `json:"event_id"`
+	RoundID         int64              `json:"round_id"`
+	SubmitterTeamID int64              `json:"submitter_team_id"`
+	VictimGameboxID int64              `json:"victim_gamebox_id"`
+	FlagHash        []byte             `json:"flag_hash"`
+	IsValid         bool               `json:"is_valid"`
+	Reason          string             `json:"reason"`
+	Points          int32              `json:"points"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 type Gamebox struct {
@@ -81,6 +105,42 @@ type PortAllocation struct {
 	EventID   int64              `json:"event_id"`
 	GameboxID pgtype.Int8        `json:"gamebox_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type Round struct {
+	ID             int64              `json:"id"`
+	EventID        int64              `json:"event_id"`
+	Seq            int32              `json:"seq"`
+	Status         string             `json:"status"`
+	PlannedStartAt pgtype.Timestamptz `json:"planned_start_at"`
+	StartedAt      pgtype.Timestamptz `json:"started_at"`
+	EndedAt        pgtype.Timestamptz `json:"ended_at"`
+	PausedAt       pgtype.Timestamptz `json:"paused_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ScoreAdjustment struct {
+	ID        int64              `json:"id"`
+	EventID   int64              `json:"event_id"`
+	TeamID    int64              `json:"team_id"`
+	RoundID   int64              `json:"round_id"`
+	Points    int32              `json:"points"`
+	Reason    string             `json:"reason"`
+	CreatedBy pgtype.Int8        `json:"created_by"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type ScoreSnapshot struct {
+	RoundID          int64              `json:"round_id"`
+	TeamID           int64              `json:"team_id"`
+	AttackPoints     int32              `json:"attack_points"`
+	DefensePoints    int32              `json:"defense_points"`
+	AdjustmentPoints int32              `json:"adjustment_points"`
+	RoundTotal       int32              `json:"round_total"`
+	CumulativeTotal  int32              `json:"cumulative_total"`
+	Rank             int32              `json:"rank"`
+	LastScoreAt      pgtype.Timestamptz `json:"last_score_at"`
 }
 
 type Session struct {
