@@ -50,3 +50,9 @@ LIMIT 1;
 
 -- name: GetEventByScreenToken :one
 SELECT * FROM events WHERE screen_token=$1;
+
+-- name: GetPlayerEvent :one
+SELECT * FROM events
+WHERE status IN ('registration','ready','running','paused')
+ORDER BY created_at DESC
+LIMIT 1;

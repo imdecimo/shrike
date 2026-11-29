@@ -41,9 +41,10 @@ type Handlers struct {
 	rounds    *round.Engine
 	hub       *realtime.Hub
 
-	submissions   *submission.Service
-	flags         *flag.Keyring
-	submitLimiter *keyedLimiter
+	submissions      *submission.Service
+	flags            *flag.Keyring
+	submitLimiter    *keyedLimiter
+	selfResetLimiter *keyedLimiter
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
@@ -88,9 +89,10 @@ func newHandlers(deps Deps) *Handlers {
 		gameboxes:     deps.Gameboxes,
 		rounds:        deps.Rounds,
 		hub:           deps.Hub,
-		submissions:   deps.Submissions,
-		flags:         deps.Flags,
-		submitLimiter: newKeyedLimiter(),
+		submissions:      deps.Submissions,
+		flags:            deps.Flags,
+		submitLimiter:    newKeyedLimiter(),
+		selfResetLimiter: newKeyedLimiter(),
 		loginLimiter:  newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,

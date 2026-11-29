@@ -87,11 +87,15 @@ func New(deps Deps) http.Handler {
 		r.Delete("/teams/{id}/members/{userID}", h.requireSession(h.removeTeamMember))
 
 		r.Get("/events/current", h.currentEvent)
+		r.Get("/player/event", h.playerEvent)
+		r.Get("/player/team", h.requireSession(h.myTeam))
 		r.Get("/events/{id}/scoreboard", h.scoreboard)
 		r.Get("/events/{id}/bulletins", h.listPublicBulletins)
 		r.Get("/events/{id}/scores/history", h.scoreHistory)
 		r.Post("/submissions", h.requireSession(h.submitFlag))
+		r.Post("/submissions/batch", h.requireSession(h.submitFlags))
 		r.Get("/me/gameboxes", h.requireSession(h.myGameboxes))
+		r.Post("/me/gameboxes/{id}/reset", h.requireSession(h.selfResetGamebox))
 		r.Get("/me/submissions", h.requireSession(h.mySubmissions))
 
 		r.Route("/admin", func(r chi.Router) {
@@ -120,6 +124,7 @@ func New(deps Deps) http.Handler {
 			r.Patch("/events/{id}/targets/{targetID}", h.requireSession(h.updateTarget))
 			r.Delete("/events/{id}/targets/{targetID}", h.requireSession(h.deleteTarget))
 			r.Get("/events/{id}/rounds", h.requireSession(h.adminRounds))
+			r.Get("/events/{id}/rounds/{seq}/adjustments", h.requireSession(h.roundAdjustments))
 			r.Post("/events/{id}/rounds/{seq}/recompute", h.requireSession(h.recomputeRound))
 			r.Post("/score-adjustments", h.requireSession(h.scoreAdjustment))
 			r.Get("/events/{id}/gameboxes", h.requireSession(h.listGameboxes))

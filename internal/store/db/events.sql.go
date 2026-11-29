@@ -214,6 +214,36 @@ func (q *Queries) GetEventStatusForShare(ctx context.Context, id int64) (string,
 	return status, err
 }
 
+const getPlayerEvent = `-- name: GetPlayerEvent :one
+SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events
+WHERE status IN ('registration','ready','running','paused')
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+func (q *Queries) GetPlayerEvent(ctx context.Context) (Event, error) {
+	row := q.db.QueryRow(ctx, getPlayerEvent)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.Status,
+		&i.RegistrationMode,
+		&i.StartAt,
+		&i.EndAt,
+		&i.RoundDurationSeconds,
+		&i.Rules,
+		&i.FlagFormat,
+		&i.PublicScoreboard,
+		&i.ScreenToken,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listEvents = `-- name: ListEvents :many
 SELECT id, name, description, status, registration_mode, start_at, end_at, round_duration_seconds, rules, flag_format, public_scoreboard, screen_token, created_by, created_at, updated_at FROM events ORDER BY created_at DESC
 `

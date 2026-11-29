@@ -238,6 +238,47 @@ type scoreAdjustmentView struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+func (h *Handlers) roundAdjustments(w http.ResponseWriter, r *http.Request) {
+	id, ok := eventIDParam(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
+		return
+	}
+	seq, err := strconv.ParseInt(chi.URLParam(r, "seq"), 10, 32)
+	if err != nil || seq <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_seq", "回合序号不合法")
+		return
+	}
+	roundRow, err := h.q.GetRoundBySeq(r.Context(), db.GetRoundBySeqParams{EventID: id, Seq: int32(seq)})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "round_not_found", "回合不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	rows, err := h.q.ListAdjustmentsByRound(r.Context(), roundRow.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	out := make([]scoreAdjustmentView, 0, len(rows))
+	for _, row := range rows {
+		view := scoreAdjustmentView{
+			ID: row.ID, EventID: row.EventID, TeamID: row.TeamID, RoundID: row.RoundID,
+			Points: row.Points, Reason: row.Reason, CreatedAt: row.CreatedAt.Time,
+		}
+		if row.CreatedBy.Valid {
+			view.CreatedBy = &row.CreatedBy.Int64
+		}
+		out = append(out, view)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"adjustments": out})
+}
+
 func (h *Handlers) scoreAdjustment(w http.ResponseWriter, r *http.Request) {
 	su, _ := sessionFrom(r.Context())
 	var req struct {
