@@ -325,12 +325,12 @@ Plan 4B 在 4A 的实时 hub 之上补齐浏览器端闭环：选手不再需要
 
 - `/play`：我的靶机（端口、己方 Flag、状态）、单个/批量提交 Flag、自助重置、最近提交与本场公告；未入队时引导到队伍页。
 - `/play/team`：报名期建队/凭邀请码入队，队长可查看成员、移除成员、修改队名与归属；报名关闭后隐藏建队/入队入口。
-- `/play/scoreboard`：实时排行榜、回合时钟与公告，数据经 WebSocket 推送。
-- 选手只读取“可参与赛事”：`registration`/`ready`/`running`/`paused` 中最新一场（`GET /api/player/event`）；因此报名期即可建队/入队。非平台管理员的首页重定向到 `/play`。
+- `/play/scoreboard`：实时排行榜、回合时钟与公告，数据经 WebSocket 推送。登录用户须属于本场赛事的队伍才能订阅；未入队时只提示先去队伍页加入，不建立连接。
+- 选手只读取“可参与赛事”：`registration`/`ready`/`running`/`paused`/`finished` 中最新一场（`GET /api/player/event`），进行中的状态优先（`running` > `paused` > `registration` > `ready` > `finished`），因此已结束的赛事仍可查看最终成绩；报名期即可建队/入队。非平台管理员的首页重定向到 `/play`。
 
 ### 提交与自助重置
 
-- 批量提交 `POST /api/submissions/batch`：一次 1–50 条，返回逐条结果（成功带分数与回合，失败带 `code`/`message`），整批只消耗一个限流令牌；单条 `POST /api/submissions` 与批量共享每队 10 次/分钟的限流。
+- 批量提交 `POST /api/submissions/batch`：一次 1–50 条，返回逐条结果（成功带分数与回合，失败带 `code`/`message`），整批只消耗一个请求令牌；在此之上每个 Flag 还消耗每队一个令牌桶（容量 50、每 6 秒补 1，持续速率约 10 个/分钟），超出的条目返回 `rate_limited`；单条 `POST /api/submissions` 与批量共享每队 10 次/分钟的限流。
 - 自助重置 `POST /api/me/gameboxes/:id/reset`：仅当赛事规则 `self_reset=cooldown` 时可用，同一实例 60 秒冷却；只能重置本队实例（他队实例一律 404），实例正忙或赛事状态不允许时返回 409。
 - 选手端不提供对账/拉起等编排操作，也不显示他队 Flag；`GET /api/me/submissions` 返回类型化的提交记录（回合、靶机、受害队伍、是否有效、原因、分数）。
 
