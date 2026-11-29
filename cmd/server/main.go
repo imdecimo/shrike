@@ -14,12 +14,15 @@ import (
 
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/doctor"
+	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/submission"
 	"github.com/decimo/shrike/internal/target"
 	"github.com/decimo/shrike/internal/worker"
 )
@@ -99,12 +102,30 @@ func main() {
 		Concurrency: cfg.GameboxConcurrency,
 	})
 
+	keyring, err := flag.NewKeyring(cfg.SecretKey)
+	if err != nil {
+		logger.Error("flag keyring failed", "error", err)
+		os.Exit(1)
+	}
+	roundEngine := round.New(round.Config{
+		Pool: pool, Logger: logger, Gameboxes: gameboxService,
+		Keyring: keyring, CheckerDir: cfg.CheckerDir, PublicHost: cfg.PublicHost,
+		SettleTimeout:             time.Duration(cfg.SettleTimeoutSeconds) * time.Second,
+		CheckTimeout:              10 * time.Second,
+		CheckGlobalConcurrency:    64,
+		CheckPerTargetConcurrency: 4,
+	})
+	submissionService := submission.NewService(queries, keyring)
+
 	handler := httpapi.New(httpapi.Deps{
-		Cfg:       cfg,
-		Logger:    logger,
-		Pool:      pool,
-		Queries:   queries,
-		Gameboxes: gameboxService,
+		Cfg:         cfg,
+		Logger:      logger,
+		Pool:        pool,
+		Queries:     queries,
+		Gameboxes:   gameboxService,
+		Submissions: submissionService,
+		Rounds:      roundEngine,
+		Flags:       keyring,
 		Preflight: preflight.Runner{
 			Queries:    queries,
 			CheckerDir: cfg.CheckerDir,
@@ -149,9 +170,12 @@ func main() {
 		PollInterval: time.Second,
 		Lease:        time.Minute,
 		Handlers: map[string]worker.Handler{
-			gamebox.JobKindProvision: gameboxService.HandleProvisionJob,
-			gamebox.JobKindStop:      gameboxService.HandleTeardownJob,
-			gamebox.JobKindTeardown:  gameboxService.HandleTeardownJob,
+			gamebox.JobKindProvision:  gameboxService.HandleProvisionJob,
+			gamebox.JobKindStop:       gameboxService.HandleTeardownJob,
+			gamebox.JobKindTeardown:   gameboxService.HandleTeardownJob,
+			round.JobKindRoundStart:   roundEngine.HandleStartJob,
+			round.JobKindRoundSettle:  roundEngine.HandleSettleJob,
+			round.JobKindCheckerCheck: roundEngine.HandleCheckJob,
 		},
 	})
 	workerDone := make(chan struct{})

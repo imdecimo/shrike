@@ -1,0 +1,89 @@
+package round
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/decimo/shrike/internal/store/db"
+)
+
+func TestPauseAndResumeRound(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	if _, err := env.engine.gameboxes.Provision(ctx, eventID); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	roundRow, _ := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE rounds SET status='running', started_at=now(), ended_at=now()+interval '5 minutes' WHERE id=$1`,
+		roundRow.ID); err != nil {
+		t.Fatalf("start round: %v", err)
+	}
+	tx, _ := env.pool.Begin(ctx)
+	if err := PauseTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("PauseTx: %v", err)
+	}
+	tx.Commit(ctx)
+	var paused pgtype.Timestamptz
+	if err := env.pool.QueryRow(ctx, `SELECT paused_at FROM rounds WHERE id=$1`, roundRow.ID).Scan(&paused); err != nil {
+		t.Fatalf("load paused: %v", err)
+	}
+	if !paused.Valid {
+		t.Fatalf("paused_at not set")
+	}
+	tx, _ = env.pool.Begin(ctx)
+	if err := ResumeTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("ResumeTx: %v", err)
+	}
+	tx.Commit(ctx)
+	var pausedAfter pgtype.Timestamptz
+	if err := env.pool.QueryRow(ctx, `SELECT paused_at FROM rounds WHERE id=$1`, roundRow.ID).Scan(&pausedAfter); err != nil {
+		t.Fatalf("load paused: %v", err)
+	}
+	if pausedAfter.Valid {
+		t.Fatalf("paused_at not cleared")
+	}
+	var settles int
+	if err := env.pool.QueryRow(ctx,
+		`SELECT count(*) FROM jobs WHERE kind='round.settle' AND (payload->>'event_id')::bigint=$1`,
+		eventID).Scan(&settles); err != nil {
+		t.Fatalf("count settles: %v", err)
+	}
+	if settles == 0 {
+		t.Fatalf("resume did not enqueue settle")
+	}
+}
+
+func TestFinishTxEnqueuesImmediateSettle(t *testing.T) {
+	env, eventID := seedRoundEvent(t, "running", "file")
+	ctx := context.Background()
+	roundRow, _ := env.q.CreateRound(ctx, db.CreateRoundParams{
+		EventID: eventID, Seq: 1,
+		PlannedStartAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE rounds SET status='running', started_at=now(), ended_at=now()+interval '5 minutes' WHERE id=$1`,
+		roundRow.ID); err != nil {
+		t.Fatalf("start round: %v", err)
+	}
+	tx, _ := env.pool.Begin(ctx)
+	if err := FinishTx(ctx, tx, eventID); err != nil {
+		t.Fatalf("FinishTx: %v", err)
+	}
+	tx.Commit(ctx)
+	var runAt time.Time
+	if err := env.pool.QueryRow(ctx,
+		`SELECT run_at FROM jobs WHERE kind='round.settle' AND (payload->>'event_id')::bigint=$1 ORDER BY id DESC LIMIT 1`,
+		eventID).Scan(&runAt); err != nil {
+		t.Fatalf("load settle job: %v", err)
+	}
+	if runAt.After(time.Now().Add(5 * time.Second)) {
+		t.Fatalf("finish settle run_at = %v, want immediate", runAt)
+	}
+}

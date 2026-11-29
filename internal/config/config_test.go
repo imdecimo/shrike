@@ -112,6 +112,25 @@ func TestLoadWorkerConcurrency(t *testing.T) {
 	}
 }
 
+func TestLoadSettleTimeout(t *testing.T) {
+	setEnv(t, validEnv())
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.SettleTimeoutSeconds != 60 {
+		t.Fatalf("default settle timeout = %d, want 60", c.SettleTimeoutSeconds)
+	}
+	t.Setenv("SETTLE_TIMEOUT_SECONDS", "4")
+	if _, err := Load(); err == nil {
+		t.Fatalf("SETTLE_TIMEOUT_SECONDS=4 should fail")
+	}
+	t.Setenv("SETTLE_TIMEOUT_SECONDS", "601")
+	if _, err := Load(); err == nil {
+		t.Fatalf("SETTLE_TIMEOUT_SECONDS=601 should fail")
+	}
+}
+
 func TestLoadRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		override map[string]string
