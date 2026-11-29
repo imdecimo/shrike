@@ -29,6 +29,9 @@ export function Root() {
             <Link to="/play/team" className={navLinkClass}>
               我的队伍
             </Link>
+            <Link to="/play/scoreboard" className={navLinkClass}>
+              实时榜单
+            </Link>
           </nav>
         </div>
       </header>
