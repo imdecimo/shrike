@@ -1,6 +1,8 @@
 import { useEffect, useReducer } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ApiError } from '@/lib/api'
 import { playerApi } from '@/lib/player'
 import { connectRealtime, wsURL } from '@/lib/realtime'
 import type { RealtimeTopic } from '@/lib/types'
@@ -11,23 +13,51 @@ import { useRequireLogin } from './useRequireLogin'
 
 const playerTopics: RealtimeTopic[] = ['scoreboard', 'round', 'bulletins']
 
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message
+  return '操作失败，请稍后重试。'
+}
+
+function isNoEvent(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
 export function PlayScoreboardPage() {
   const me = useRequireLogin()
   const [state, dispatch] = useReducer(applyMessage, initialScreenState)
   const eventQuery = useQuery({ queryKey: ['player-event'], queryFn: playerApi.event, retry: false })
   const event = eventQuery.data
+  const eventId = event?.id
 
   useEffect(() => {
-    if (!event) return
+    if (eventId === undefined) return
     const client = connectRealtime({
-      url: wsURL(event.id, playerTopics),
+      url: wsURL(eventId, playerTopics),
       onMessage: (msg) => dispatch(msg),
     })
     return () => client.close()
-  }, [event?.id])
+  }, [eventId])
 
   if (me.isLoading || eventQuery.isLoading) {
     return <PlayPageShell title="实时榜单"><p className="text-slate-400">加载中…</p></PlayPageShell>
+  }
+  if (eventQuery.isError && !isNoEvent(eventQuery.error)) {
+    return (
+      <PlayPageShell title="实时榜单">
+        <Card>
+          <CardContent className="space-y-3 pt-6">
+            <p className="text-sm text-red-400">{errorText(eventQuery.error)}</p>
+            <Button
+              variant="outline"
+              disabled={eventQuery.isFetching}
+              onClick={() => void eventQuery.refetch()}
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      </PlayPageShell>
+    )
   }
   if (!event) {
     return <PlayPageShell title="实时榜单"><p className="text-slate-400">当前没有可参与的赛事。</p></PlayPageShell>

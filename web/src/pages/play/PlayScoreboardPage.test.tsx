@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/lib/api'
 import { playerApi } from '@/lib/player'
 import type { RealtimeMessage } from '@/lib/types'
 import { PlayScoreboardPage } from './PlayScoreboardPage'
@@ -55,6 +56,7 @@ describe('PlayScoreboardPage', () => {
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     const socket = FakeSocket.instances[0]!
     expect(socket.url).toContain('event_id=7')
+    expect(socket.url).toContain('scoreboard%2Cround%2Cbulletins')
     expect(socket.url).not.toContain('gameboxes')
     act(() => {
       socket.onopen?.()
@@ -77,5 +79,13 @@ describe('PlayScoreboardPage', () => {
     expect(await screen.findByText('Blue')).toBeInTheDocument()
     expect(screen.getByText('1100')).toBeInTheDocument()
     expect(screen.getByText(/第 2 回合/)).toBeInTheDocument()
+  })
+
+  it('shows the event error with a retry button instead of the no-event message', async () => {
+    vi.mocked(playerApi.event).mockRejectedValue(new ApiError(500, 'internal', '服务器错误'))
+    renderPage()
+    expect(await screen.findByText('服务器错误')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.queryByText('当前没有可参与的赛事。')).not.toBeInTheDocument()
   })
 })
