@@ -19,23 +19,25 @@ const (
 )
 
 type Config struct {
-	AppEnv              string
-	HTTPAddr            string
-	PublicBaseURL       string
-	PublicHost          string
-	DatabaseURL         string
-	SecretKey           []byte
-	AdminBootstrapToken string
-	CheckerDir          string
-	PortRangeStart      int
-	PortRangeEnd        int
-	WorkerConcurrency   int
-	GameboxConcurrency  int
-	LogLevel            string
-	Timezone            string
-	UploadDir           string
-	CookieSecure        bool
-	TrustProxy          bool
+	AppEnv                 string
+	HTTPAddr               string
+	PublicBaseURL          string
+	PublicHost             string
+	DatabaseURL            string
+	SecretKey              []byte
+	AdminBootstrapToken    string
+	CheckerDir             string
+	PortRangeStart         int
+	PortRangeEnd           int
+	WorkerConcurrency      int
+	GameboxConcurrency     int
+	CheckWorkerConcurrency int
+	SettleTimeoutSeconds   int
+	LogLevel               string
+	Timezone               string
+	UploadDir              string
+	CookieSecure           bool
+	TrustProxy             bool
 }
 
 func Load() (Config, error) {
@@ -99,6 +101,20 @@ func Load() (Config, error) {
 	}
 	if c.GameboxConcurrency < 1 || c.GameboxConcurrency > 32 {
 		errs = append(errs, fmt.Errorf("GAMEBOX_CONCURRENCY must be between 1 and 32"))
+	}
+	c.CheckWorkerConcurrency, err = intEnv("CHECK_WORKER_CONCURRENCY", 16)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if c.CheckWorkerConcurrency < 1 || c.CheckWorkerConcurrency > 64 {
+		errs = append(errs, fmt.Errorf("CHECK_WORKER_CONCURRENCY must be between 1 and 64"))
+	}
+	c.SettleTimeoutSeconds, err = intEnv("SETTLE_TIMEOUT_SECONDS", 60)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if c.SettleTimeoutSeconds < 5 || c.SettleTimeoutSeconds > 600 {
+		errs = append(errs, fmt.Errorf("SETTLE_TIMEOUT_SECONDS must be between 5 and 600"))
 	}
 	c.CookieSecure = c.AppEnv == "production"
 	c.TrustProxy, err = boolEnv("TRUST_PROXY", false)

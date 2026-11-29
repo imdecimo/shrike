@@ -8,18 +8,22 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/doctor"
+	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/healthcheck"
 	"github.com/decimo/shrike/internal/httpapi"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/submission"
 	"github.com/decimo/shrike/internal/target"
 	"github.com/decimo/shrike/internal/worker"
 )
@@ -99,12 +103,30 @@ func main() {
 		Concurrency: cfg.GameboxConcurrency,
 	})
 
+	keyring, err := flag.NewKeyring(cfg.SecretKey)
+	if err != nil {
+		logger.Error("flag keyring failed", "error", err)
+		os.Exit(1)
+	}
+	roundEngine := round.New(round.Config{
+		Pool: pool, Logger: logger, Gameboxes: gameboxService,
+		Keyring: keyring, CheckerDir: cfg.CheckerDir, PublicHost: cfg.PublicHost,
+		SettleTimeout:             time.Duration(cfg.SettleTimeoutSeconds) * time.Second,
+		CheckTimeout:              10 * time.Second,
+		CheckGlobalConcurrency:    64,
+		CheckPerTargetConcurrency: 4,
+	})
+	submissionService := submission.NewService(queries, keyring)
+
 	handler := httpapi.New(httpapi.Deps{
-		Cfg:       cfg,
-		Logger:    logger,
-		Pool:      pool,
-		Queries:   queries,
-		Gameboxes: gameboxService,
+		Cfg:         cfg,
+		Logger:      logger,
+		Pool:        pool,
+		Queries:     queries,
+		Gameboxes:   gameboxService,
+		Submissions: submissionService,
+		Rounds:      roundEngine,
+		Flags:       keyring,
 		Preflight: preflight.Runner{
 			Queries:    queries,
 			CheckerDir: cfg.CheckerDir,
@@ -143,21 +165,50 @@ func main() {
 			"missing", report.Missing, "errors", report.Errors, "orphans", len(report.Orphans))
 	}
 
-	jobWorker := worker.New(worker.Config{
+	// Checks are independent of the container lifecycle: a slow checker must
+	// not starve provisioning or round chaining, and vice versa. Both workers
+	// share the pool but claim only their own job kinds.
+	gameWorker := worker.New(worker.Config{
 		Pool: pool, Logger: logger,
-		Concurrency:  cfg.WorkerConcurrency,
-		PollInterval: time.Second,
-		Lease:        time.Minute,
+		Concurrency:         cfg.WorkerConcurrency,
+		PollInterval:        time.Second,
+		Lease:               time.Minute,
+		SkipRequeueOrphaned: true,
+		Kinds: []string{
+			gamebox.JobKindProvision, gamebox.JobKindStop, gamebox.JobKindTeardown,
+			round.JobKindRoundStart, round.JobKindRoundSettle,
+		},
 		Handlers: map[string]worker.Handler{
 			gamebox.JobKindProvision: gameboxService.HandleProvisionJob,
 			gamebox.JobKindStop:      gameboxService.HandleTeardownJob,
 			gamebox.JobKindTeardown:  gameboxService.HandleTeardownJob,
+			round.JobKindRoundStart:  roundEngine.HandleStartJob,
+			round.JobKindRoundSettle: roundEngine.HandleSettleJob,
 		},
 	})
-	workerDone := make(chan struct{})
+	checkWorker := worker.New(worker.Config{
+		Pool: pool, Logger: logger,
+		Concurrency:         cfg.CheckWorkerConcurrency,
+		PollInterval:        time.Second,
+		Lease:               time.Minute,
+		SkipRequeueOrphaned: true,
+		Kinds:               []string{round.JobKindCheckerCheck},
+		Handlers: map[string]worker.Handler{
+			round.JobKindCheckerCheck: roundEngine.HandleCheckJob,
+		},
+	})
+	if err := gameWorker.RequeueOrphaned(appCtx); err != nil {
+		logger.Warn("requeue orphaned jobs failed", "error", err)
+	}
+	var workerWG sync.WaitGroup
+	workerWG.Add(2)
 	go func() {
-		defer close(workerDone)
-		jobWorker.Run(appCtx)
+		defer workerWG.Done()
+		gameWorker.Run(appCtx)
+	}()
+	go func() {
+		defer workerWG.Done()
+		checkWorker.Run(appCtx)
 	}()
 
 	<-appCtx.Done()
@@ -167,8 +218,13 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+	workersDone := make(chan struct{})
+	go func() {
+		workerWG.Wait()
+		close(workersDone)
+	}()
 	select {
-	case <-workerDone:
+	case <-workersDone:
 	case <-shutdownCtx.Done():
 		logger.Warn("worker shutdown timed out; in-flight jobs will be requeued after restart")
 	}

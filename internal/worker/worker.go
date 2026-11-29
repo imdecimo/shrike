@@ -28,7 +28,14 @@ type Config struct {
 	PollInterval time.Duration
 	Lease        time.Duration
 	Concurrency  int
-	Handlers     map[string]Handler
+	// Kinds restricts this worker to the listed job kinds. Empty means all
+	// kinds. Two workers can then share one queue without claiming each
+	// other's jobs.
+	Kinds []string
+	// SkipRequeueOrphaned lets a caller run RequeueOrphaned once while
+	// starting several workers against the same pool.
+	SkipRequeueOrphaned bool
+	Handlers            map[string]Handler
 }
 
 type Worker struct {
@@ -59,8 +66,10 @@ func New(cfg Config) *Worker {
 // Run requeues jobs orphaned by a previous process and then polls the queue
 // until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
-	if err := w.RequeueOrphaned(ctx); err != nil {
-		w.cfg.Logger.Warn("requeue orphaned jobs failed", "error", err)
+	if !w.cfg.SkipRequeueOrphaned {
+		if err := w.RequeueOrphaned(ctx); err != nil {
+			w.cfg.Logger.Warn("requeue orphaned jobs failed", "error", err)
+		}
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < w.cfg.Concurrency; i++ {
@@ -102,7 +111,18 @@ func (w *Worker) loop(ctx context.Context) {
 // queue is empty. A returned error is a queue/storage error, not a handler
 // error: handler failures are recorded on the job row.
 func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
-	job, err := w.q.ClaimJob(ctx, pgtype.Text{String: w.cfg.ID, Valid: true})
+	var (
+		job db.Job
+		err error
+	)
+	if len(w.cfg.Kinds) > 0 {
+		job, err = w.q.ClaimJobOfKinds(ctx, db.ClaimJobOfKindsParams{
+			LockedBy: pgtype.Text{String: w.cfg.ID, Valid: true},
+			Kinds:    w.cfg.Kinds,
+		})
+	} else {
+		job, err = w.q.ClaimJob(ctx, pgtype.Text{String: w.cfg.ID, Valid: true})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

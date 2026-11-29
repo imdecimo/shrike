@@ -165,13 +165,23 @@ func (s *Service) List(ctx context.Context, eventID int64) ([]GameboxView, error
 }
 
 func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport, error) {
-	var report ProvisionReport
 	unlock, err := s.lockEvent(ctx, eventID)
 	if err != nil {
-		return report, err
+		return ProvisionReport{}, err
 	}
 	defer unlock()
+	return s.provisionLocked(ctx, eventID)
+}
 
+// ProvisionLocked is Provision without taking the event lock. The caller must
+// hold the lock from AcquireEventLock; the round engine uses this to keep
+// provisioning and round start atomic with teardown/reset.
+func (s *Service) ProvisionLocked(ctx context.Context, eventID int64) (ProvisionReport, error) {
+	return s.provisionLocked(ctx, eventID)
+}
+
+func (s *Service) provisionLocked(ctx context.Context, eventID int64) (ProvisionReport, error) {
+	var report ProvisionReport
 	ev, err := s.q.GetEvent(ctx, eventID)
 	if err != nil {
 		return report, err
@@ -252,6 +262,74 @@ func (s *Service) Provision(ctx context.Context, eventID int64) (ProvisionReport
 		return report, fmt.Errorf("gamebox: %d 个实例创建失败", report.Failed)
 	}
 	return report, nil
+}
+
+// AcquireEventLock serialises Docker work for one event. The round engine holds
+// this lock across provisioning, flag rotation and teardown-sensitive writes.
+func (s *Service) AcquireEventLock(ctx context.Context, eventID int64) (func(), error) {
+	return s.lockEvent(ctx, eventID)
+}
+
+type GameboxDetail struct {
+	Gamebox db.Gamebox
+	Team    db.Team
+	Target  db.Target
+}
+
+func (s *Service) Detail(ctx context.Context, gameboxID int64) (GameboxDetail, error) {
+	gb, err := s.q.GetGamebox(ctx, gameboxID)
+	if err != nil {
+		return GameboxDetail{}, err
+	}
+	team, err := s.q.GetTeam(ctx, gb.TeamID)
+	if err != nil {
+		return GameboxDetail{}, err
+	}
+	tg, err := s.q.GetTarget(ctx, gb.TargetID)
+	if err != nil {
+		return GameboxDetail{}, err
+	}
+	return GameboxDetail{Gamebox: gb, Team: team, Target: tg}, nil
+}
+
+func (s *Service) DetailsForEvent(ctx context.Context, eventID int64) ([]GameboxDetail, error) {
+	boxes, err := s.q.ListGameboxesByEvent(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GameboxDetail, 0, len(boxes))
+	for _, gb := range boxes {
+		team, err := s.q.GetTeam(ctx, gb.TeamID)
+		if err != nil {
+			return nil, err
+		}
+		tg, err := s.q.GetTarget(ctx, gb.TargetID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, GameboxDetail{Gamebox: gb, Team: team, Target: tg})
+	}
+	return out, nil
+}
+
+func (s *Service) WriteFile(ctx context.Context, gameboxID int64, path string, content []byte) error {
+	detail, err := s.Detail(ctx, gameboxID)
+	if err != nil {
+		return err
+	}
+	if !detail.Gamebox.ContainerID.Valid {
+		return ErrNotFound
+	}
+	handle := Handle{
+		ContainerID:  detail.Gamebox.ContainerID.String,
+		InternalPort: detail.Target.InternalPort,
+		HostPort:     int32From(detail.Gamebox.HostPort),
+	}
+	return s.rt.WriteFile(ctx, handle, path, content)
+}
+
+func (s *Service) MarkError(ctx context.Context, gameboxID int64, cause error) {
+	s.failGamebox(gameboxID, cause)
 }
 
 // provisionOne drives one gamebox row to running. It reports whether this call

@@ -12,20 +12,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store/db"
+	"github.com/decimo/shrike/internal/submission"
 	"github.com/decimo/shrike/internal/webui"
 )
 
 type Deps struct {
-	Cfg       config.Config
-	Logger    *slog.Logger
-	Pool      *pgxpool.Pool
-	Queries   *db.Queries
-	WebFS     fs.FS
-	Preflight preflight.Runner
-	Gameboxes *gamebox.Service
+	Cfg         config.Config
+	Logger      *slog.Logger
+	Pool        *pgxpool.Pool
+	Queries     *db.Queries
+	WebFS       fs.FS
+	Preflight   preflight.Runner
+	Gameboxes   *gamebox.Service
+	Submissions *submission.Service
+	Rounds      *round.Engine
+	Flags       *flag.Keyring
 }
 
 func New(deps Deps) http.Handler {
@@ -72,6 +78,13 @@ func New(deps Deps) http.Handler {
 		r.Get("/teams/{id}/members", h.requireSession(h.listTeamMembers))
 		r.Delete("/teams/{id}/members/{userID}", h.requireSession(h.removeTeamMember))
 
+		r.Get("/events/current", h.currentEvent)
+		r.Get("/events/{id}/scoreboard", h.scoreboard)
+		r.Get("/events/{id}/scores/history", h.scoreHistory)
+		r.Post("/submissions", h.requireSession(h.submitFlag))
+		r.Get("/me/gameboxes", h.requireSession(h.myGameboxes))
+		r.Get("/me/submissions", h.requireSession(h.mySubmissions))
+
 		r.Route("/admin", func(r chi.Router) {
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
@@ -96,6 +109,9 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{id}/targets", h.requireSession(h.createTarget))
 			r.Patch("/events/{id}/targets/{targetID}", h.requireSession(h.updateTarget))
 			r.Delete("/events/{id}/targets/{targetID}", h.requireSession(h.deleteTarget))
+			r.Get("/events/{id}/rounds", h.requireSession(h.adminRounds))
+			r.Post("/events/{id}/rounds/{seq}/recompute", h.requireSession(h.recomputeRound))
+			r.Post("/score-adjustments", h.requireSession(h.scoreAdjustment))
 			r.Get("/events/{id}/gameboxes", h.requireSession(h.listGameboxes))
 			r.Post("/events/{id}/gameboxes/provision", h.requireSession(h.provisionGameboxes))
 			r.Post("/events/{id}/gameboxes/reconcile", h.requireSession(h.reconcileGameboxes))
@@ -135,5 +151,6 @@ func withRequestTimeouts(next http.Handler) http.Handler {
 
 func isLongRunningAPI(path string) bool {
 	return strings.HasSuffix(path, "/preflight") || strings.HasSuffix(path, "/transition") ||
-		strings.HasSuffix(path, "/reconcile") || strings.HasSuffix(path, "/reset")
+		strings.HasSuffix(path, "/reconcile") || strings.HasSuffix(path, "/reset") ||
+		strings.HasSuffix(path, "/recompute")
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/gamebox"
 	"github.com/decimo/shrike/internal/preflight"
+	"github.com/decimo/shrike/internal/round"
 	"github.com/decimo/shrike/internal/store/db"
 )
 
@@ -671,6 +672,14 @@ func (h *Handlers) transitionEvent(w http.ResponseWriter, r *http.Request) {
 	// Gamebox jobs join the status write in the same transaction: a transition
 	// either persists both or neither.
 	if err := h.enqueueLifecycleJobs(r.Context(), tx, ev, action); err != nil {
+		if errors.Is(err, round.ErrRoundActive) {
+			writeError(w, http.StatusConflict, "round_active", "请等待当前回合结算完成")
+			return
+		}
+		if errors.Is(err, round.ErrRoundSettling) {
+			writeError(w, http.StatusConflict, "round_settling", "请等待当前回合结算完成")
+			return
+		}
 		h.log.Error("enqueue lifecycle jobs failed", "event_id", id, "action", action, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
@@ -700,17 +709,36 @@ func (h *Handlers) enqueueLifecycleJobs(ctx context.Context, tx pgx.Tx, ev db.Ev
 	q := db.New(tx)
 	switch action {
 	case event.ActionStart:
-		_, err := gamebox.EnqueueProvision(ctx, q, ev.ID)
+		if _, err := gamebox.EnqueueProvision(ctx, q, ev.ID); err != nil {
+			return err
+		}
+		_, err := round.EnqueueStart(ctx, q, ev.ID, 1, time.Now().UTC())
 		return err
+	case event.ActionPause:
+		return round.PauseTx(ctx, tx, ev.ID)
+	case event.ActionResume:
+		return round.ResumeTx(ctx, tx, ev.ID)
 	case event.ActionFinish:
 		rules, err := event.ParseRules(ev.Rules)
 		if err != nil {
 			rules = event.DefaultRules()
 		}
 		runAt := time.Now().UTC().Add(time.Duration(rules.TeardownDelaySeconds) * time.Second)
-		_, err = gamebox.EnqueueTeardown(ctx, q, ev.ID, false, runAt)
-		return err
+		if _, err := gamebox.EnqueueTeardown(ctx, q, ev.ID, false, runAt); err != nil {
+			return err
+		}
+		return round.FinishTx(ctx, tx, ev.ID)
 	case event.ActionArchive:
+		if _, err := q.GetRunningRound(ctx, ev.ID); err == nil {
+			return round.ErrRoundActive
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err := q.GetSettlingRound(ctx, ev.ID); err == nil {
+			return round.ErrRoundActive
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		count, err := q.CountActiveGameboxesByEvent(ctx, ev.ID)
 		if err != nil {
 			return err

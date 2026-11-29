@@ -112,6 +112,48 @@ func TestLoadWorkerConcurrency(t *testing.T) {
 	}
 }
 
+func TestLoadCheckWorkerConcurrency(t *testing.T) {
+	setEnv(t, validEnv())
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.CheckWorkerConcurrency != 16 {
+		t.Fatalf("default check worker concurrency = %d, want 16", c.CheckWorkerConcurrency)
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "0")
+	if _, err := Load(); err == nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=0 should fail")
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "65")
+	if _, err := Load(); err == nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=65 should fail")
+	}
+	t.Setenv("CHECK_WORKER_CONCURRENCY", "64")
+	if _, err := Load(); err != nil {
+		t.Fatalf("CHECK_WORKER_CONCURRENCY=64 error = %v", err)
+	}
+}
+
+func TestLoadSettleTimeout(t *testing.T) {
+	setEnv(t, validEnv())
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.SettleTimeoutSeconds != 60 {
+		t.Fatalf("default settle timeout = %d, want 60", c.SettleTimeoutSeconds)
+	}
+	t.Setenv("SETTLE_TIMEOUT_SECONDS", "4")
+	if _, err := Load(); err == nil {
+		t.Fatalf("SETTLE_TIMEOUT_SECONDS=4 should fail")
+	}
+	t.Setenv("SETTLE_TIMEOUT_SECONDS", "601")
+	if _, err := Load(); err == nil {
+		t.Fatalf("SETTLE_TIMEOUT_SECONDS=601 should fail")
+	}
+}
+
 func TestLoadRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		override map[string]string

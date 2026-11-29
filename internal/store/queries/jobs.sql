@@ -17,6 +17,19 @@ WHERE id = (
 )
 RETURNING *;
 
+-- name: ClaimJobOfKinds :one
+UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
+    attempts=attempts+1, updated_at=now()
+WHERE id = (
+    SELECT id FROM jobs
+    WHERE status='pending' AND run_at <= now()
+      AND kind = ANY(sqlc.arg(kinds)::text[])
+    ORDER BY run_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING *;
+
 -- name: CompleteJob :exec
 UPDATE jobs SET status='done', locked_by=NULL, locked_at=NULL, last_error='', updated_at=now()
 WHERE id=$1;
@@ -45,3 +58,26 @@ WHERE status='running';
 UPDATE jobs SET status='canceled', updated_at=now()
 WHERE status='pending' AND kind LIKE 'gamebox.%'
   AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint;
+
+-- name: CancelPendingJobsForEventKind :execrows
+UPDATE jobs SET status='canceled', updated_at=now()
+WHERE status='pending' AND kind=sqlc.arg(kind)
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint;
+
+-- name: CountPendingCheckJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='checker.check'
+  AND (payload->>'round_id')::bigint = sqlc.arg(round_id)::bigint
+  AND (payload->>'gamebox_id')::bigint = sqlc.arg(gamebox_id)::bigint;
+
+-- name: CountPendingRoundJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind=sqlc.arg(kind)
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint
+  AND (payload->>'round_id')::bigint = sqlc.arg(round_id)::bigint;
+
+-- name: CountPendingStartJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='round.start'
+  AND (payload->>'event_id')::bigint = sqlc.arg(event_id)::bigint
+  AND (payload->>'seq')::int = sqlc.arg(seq)::int;

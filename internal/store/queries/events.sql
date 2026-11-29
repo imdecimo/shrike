@@ -6,6 +6,9 @@ RETURNING *;
 -- name: GetEvent :one
 SELECT * FROM events WHERE id = $1;
 
+-- name: GetEventStatusForShare :one
+SELECT status FROM events WHERE id=$1 FOR SHARE;
+
 -- name: ListEvents :many
 SELECT * FROM events ORDER BY created_at DESC;
 
@@ -38,3 +41,9 @@ SELECT count(*) FROM teams WHERE event_id=$1 AND status='approved';
 
 -- name: CountTeamsByEvent :one
 SELECT count(*) FROM teams WHERE event_id=$1;
+
+-- name: GetCurrentEvent :one
+SELECT * FROM events
+WHERE status IN ('running','paused')
+ORDER BY created_at DESC
+LIMIT 1;

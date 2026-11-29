@@ -25,6 +25,25 @@ func (q *Queries) CancelPendingJobsForEvent(ctx context.Context, eventID int64) 
 	return result.RowsAffected(), nil
 }
 
+const cancelPendingJobsForEventKind = `-- name: CancelPendingJobsForEventKind :execrows
+UPDATE jobs SET status='canceled', updated_at=now()
+WHERE status='pending' AND kind=$1
+  AND (payload->>'event_id')::bigint = $2::bigint
+`
+
+type CancelPendingJobsForEventKindParams struct {
+	Kind    string `json:"kind"`
+	EventID int64  `json:"event_id"`
+}
+
+func (q *Queries) CancelPendingJobsForEventKind(ctx context.Context, arg CancelPendingJobsForEventKindParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelPendingJobsForEventKind, arg.Kind, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimJob = `-- name: ClaimJob :one
 UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
     attempts=attempts+1, updated_at=now()
@@ -58,6 +77,45 @@ func (q *Queries) ClaimJob(ctx context.Context, lockedBy pgtype.Text) (Job, erro
 	return i, err
 }
 
+const claimJobOfKinds = `-- name: ClaimJobOfKinds :one
+UPDATE jobs SET status='running', locked_by=$1, locked_at=now(),
+    attempts=attempts+1, updated_at=now()
+WHERE id = (
+    SELECT id FROM jobs
+    WHERE status='pending' AND run_at <= now()
+      AND kind = ANY($2::text[])
+    ORDER BY run_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING id, kind, payload, run_at, status, attempts, max_attempts, locked_by, locked_at, last_error, created_at, updated_at
+`
+
+type ClaimJobOfKindsParams struct {
+	LockedBy pgtype.Text `json:"locked_by"`
+	Kinds    []string    `json:"kinds"`
+}
+
+func (q *Queries) ClaimJobOfKinds(ctx context.Context, arg ClaimJobOfKindsParams) (Job, error) {
+	row := q.db.QueryRow(ctx, claimJobOfKinds, arg.LockedBy, arg.Kinds)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Payload,
+		&i.RunAt,
+		&i.Status,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.LockedBy,
+		&i.LockedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const completeJob = `-- name: CompleteJob :exec
 UPDATE jobs SET status='done', locked_by=NULL, locked_at=NULL, last_error='', updated_at=now()
 WHERE id=$1
@@ -66,6 +124,64 @@ WHERE id=$1
 func (q *Queries) CompleteJob(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, completeJob, id)
 	return err
+}
+
+const countPendingCheckJobs = `-- name: CountPendingCheckJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='checker.check'
+  AND (payload->>'round_id')::bigint = $1::bigint
+  AND (payload->>'gamebox_id')::bigint = $2::bigint
+`
+
+type CountPendingCheckJobsParams struct {
+	RoundID   int64 `json:"round_id"`
+	GameboxID int64 `json:"gamebox_id"`
+}
+
+func (q *Queries) CountPendingCheckJobs(ctx context.Context, arg CountPendingCheckJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingCheckJobs, arg.RoundID, arg.GameboxID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingRoundJobs = `-- name: CountPendingRoundJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind=$1
+  AND (payload->>'event_id')::bigint = $2::bigint
+  AND (payload->>'round_id')::bigint = $3::bigint
+`
+
+type CountPendingRoundJobsParams struct {
+	Kind    string `json:"kind"`
+	EventID int64  `json:"event_id"`
+	RoundID int64  `json:"round_id"`
+}
+
+func (q *Queries) CountPendingRoundJobs(ctx context.Context, arg CountPendingRoundJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingRoundJobs, arg.Kind, arg.EventID, arg.RoundID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingStartJobs = `-- name: CountPendingStartJobs :one
+SELECT count(*) FROM jobs
+WHERE status='pending' AND kind='round.start'
+  AND (payload->>'event_id')::bigint = $1::bigint
+  AND (payload->>'seq')::int = $2::int
+`
+
+type CountPendingStartJobsParams struct {
+	EventID int64 `json:"event_id"`
+	Seq     int32 `json:"seq"`
+}
+
+func (q *Queries) CountPendingStartJobs(ctx context.Context, arg CountPendingStartJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingStartJobs, arg.EventID, arg.Seq)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const enqueueJob = `-- name: EnqueueJob :one
