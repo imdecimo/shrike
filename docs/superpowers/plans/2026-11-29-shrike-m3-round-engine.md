@@ -258,6 +258,7 @@ CREATE TABLE score_adjustments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX score_adjustments_round_idx ON score_adjustments (round_id, team_id);
+CREATE INDEX gameboxes_event_flag_hash_idx ON gameboxes (event_id, current_flag_hash);
 ```
 
 `internal/store/migrations/000004_rounds_flags_scores.down.sql`：
