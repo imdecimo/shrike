@@ -413,6 +413,8 @@ docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 
 生产环境的 `TRUST_PROXY=true` 只信任 Caddy 追加在 `X-Forwarded-For` 最右侧的一跳；Caddy 会剥掉客户端自带的 `X-Real-IP` 与 `True-Client-IP`，平台在任何配置下都不采信这两个头。
 
+备份与恢复：见 [docs/backup-restore.md](docs/backup-restore.md)。
+
 ### 关于 docker.sock（安全边界）
 
 平台容器挂载了宿主机的 `/var/run/docker.sock`，M2 起真正用它创建/删除靶机容器。这等价于宿主机 root 权限：能借助平台容器执行任意操作的人即可接管宿主机。
