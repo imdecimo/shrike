@@ -6,7 +6,16 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ADMIN_DSN=${E2E_ADMIN_DSN:-postgres://shrike:shrike@localhost:55432/postgres?sslmode=disable}
 E2E_DSN=${E2E_DATABASE_URL:-postgres://shrike:shrike@localhost:55432/shrike_e2e?sslmode=disable}
 
-psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 \
+# 重建库之前确认目标确实叫 shrike_e2e；忽略 ?sslmode 等查询串。
+case "${E2E_DSN%%\?*}" in
+  */shrike_e2e) ;;
+  *)
+    echo "E2E_DATABASE_URL must point at shrike_e2e" >&2
+    exit 2
+    ;;
+esac
+
+psql "$ADMIN_DSN" -X -q -v ON_ERROR_STOP=1 \
   -c 'DROP DATABASE IF EXISTS shrike_e2e' \
   -c 'CREATE DATABASE shrike_e2e'
 
@@ -20,6 +29,8 @@ export SECRET_KEY=0123456789abcdef0123456789abcdef
 export ADMIN_BOOTSTRAP_TOKEN=e2e-bootstrap-token
 export GAMEBOX_RUNTIME=fake
 export CHECKER_DIR="$ROOT/checkers"
+UPLOAD_DIR=$(mktemp -d)
+export UPLOAD_DIR
 export PUBLIC_HOST=127.0.0.1
 export PORT_RANGE_START=19000
 export PORT_RANGE_END=19100

@@ -57,6 +57,11 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)}))
 	slog.SetDefault(logger)
 
+	if cfg.GameboxRuntime == "fake" && cfg.AppEnv == "production" {
+		logger.Error("GAMEBOX_RUNTIME=fake is not allowed in production")
+		os.Exit(1)
+	}
+
 	if err := store.Migrate(cfg.DatabaseURL); err != nil {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)

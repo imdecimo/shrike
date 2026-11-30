@@ -189,18 +189,20 @@ func TestLoadRejectsBadInput(t *testing.T) {
 }
 
 func TestGameboxRuntimeValidation(t *testing.T) {
-	t.Setenv("SECRET_KEY", strings.Repeat("a", 32))
-	t.Setenv("DATABASE_URL", "postgres://shrike:shrike@localhost:55432/shrike?sslmode=disable")
-	t.Setenv("GAMEBOX_RUNTIME", "fake")
+	env := validEnv()
+	env["GAMEBOX_RUNTIME"] = "fake"
+	setEnv(t, env)
 	cfg, err := Load()
 	if err != nil || cfg.GameboxRuntime != "fake" {
 		t.Fatalf("fake: cfg=%+v err=%v", cfg, err)
 	}
-	t.Setenv("GAMEBOX_RUNTIME", "bogus")
+	env["GAMEBOX_RUNTIME"] = "bogus"
+	setEnv(t, env)
 	if _, err := Load(); err == nil {
 		t.Fatalf("bogus runtime should fail")
 	}
-	t.Setenv("GAMEBOX_RUNTIME", "")
+	env["GAMEBOX_RUNTIME"] = ""
+	setEnv(t, env)
 	if cfg, err := Load(); err != nil || cfg.GameboxRuntime != "docker" {
 		t.Fatalf("default: cfg=%+v err=%v", cfg, err)
 	}
