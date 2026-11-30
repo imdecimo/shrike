@@ -118,9 +118,9 @@ func (q *Queries) GetSubmissionView(ctx context.Context, id int64) (GetSubmissio
 
 const insertFlagSubmission = `-- name: InsertFlagSubmission :one
 INSERT INTO flag_submissions
-  (event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points)
-VALUES ($1,$2,$3,$4,$5,true,'',$6)
-RETURNING id, event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, created_at
+  (event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, ip)
+VALUES ($1,$2,$3,$4,$5,true,'',$6,$7)
+RETURNING id, event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, ip, created_at
 `
 
 type InsertFlagSubmissionParams struct {
@@ -130,6 +130,7 @@ type InsertFlagSubmissionParams struct {
 	VictimGameboxID int64  `json:"victim_gamebox_id"`
 	FlagHash        []byte `json:"flag_hash"`
 	Points          int32  `json:"points"`
+	Ip              string `json:"ip"`
 }
 
 func (q *Queries) InsertFlagSubmission(ctx context.Context, arg InsertFlagSubmissionParams) (FlagSubmission, error) {
@@ -140,6 +141,7 @@ func (q *Queries) InsertFlagSubmission(ctx context.Context, arg InsertFlagSubmis
 		arg.VictimGameboxID,
 		arg.FlagHash,
 		arg.Points,
+		arg.Ip,
 	)
 	var i FlagSubmission
 	err := row.Scan(
@@ -152,6 +154,7 @@ func (q *Queries) InsertFlagSubmission(ctx context.Context, arg InsertFlagSubmis
 		&i.IsValid,
 		&i.Reason,
 		&i.Points,
+		&i.Ip,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -389,7 +392,7 @@ func (q *Queries) ListSubmissionsForTeam(ctx context.Context, arg ListSubmission
 }
 
 const listValidSubmissionsByRound = `-- name: ListValidSubmissionsByRound :many
-SELECT id, event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, created_at FROM flag_submissions
+SELECT id, event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, ip, created_at FROM flag_submissions
 WHERE round_id=$1 AND is_valid
 ORDER BY created_at, id
 `
@@ -413,6 +416,7 @@ func (q *Queries) ListValidSubmissionsByRound(ctx context.Context, roundID int64
 			&i.IsValid,
 			&i.Reason,
 			&i.Points,
+			&i.Ip,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -426,7 +430,7 @@ func (q *Queries) ListValidSubmissionsByRound(ctx context.Context, roundID int64
 }
 
 const listValidSubmissionsWithTarget = `-- name: ListValidSubmissionsWithTarget :many
-SELECT s.id, s.event_id, s.round_id, s.submitter_team_id, s.victim_gamebox_id, s.flag_hash, s.is_valid, s.reason, s.points, s.created_at, g.target_id, tg.name AS target_name, tg.attack_points
+SELECT s.id, s.event_id, s.round_id, s.submitter_team_id, s.victim_gamebox_id, s.flag_hash, s.is_valid, s.reason, s.points, s.ip, s.created_at, g.target_id, tg.name AS target_name, tg.attack_points
 FROM flag_submissions s
 JOIN gameboxes g ON g.id=s.victim_gamebox_id
 JOIN targets tg ON tg.id=g.target_id
@@ -444,6 +448,7 @@ type ListValidSubmissionsWithTargetRow struct {
 	IsValid         bool               `json:"is_valid"`
 	Reason          string             `json:"reason"`
 	Points          int32              `json:"points"`
+	Ip              string             `json:"ip"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	TargetID        int64              `json:"target_id"`
 	TargetName      string             `json:"target_name"`
@@ -469,6 +474,7 @@ func (q *Queries) ListValidSubmissionsWithTarget(ctx context.Context, roundID in
 			&i.IsValid,
 			&i.Reason,
 			&i.Points,
+			&i.Ip,
 			&i.CreatedAt,
 			&i.TargetID,
 			&i.TargetName,

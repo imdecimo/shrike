@@ -200,6 +200,7 @@ CREATE TABLE flag_submissions (
     is_valid          BOOLEAN NOT NULL DEFAULT TRUE,
     reason            TEXT NOT NULL DEFAULT '',
     points            INTEGER NOT NULL DEFAULT 0,
+    ip                TEXT NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -238,4 +239,15 @@ CREATE TABLE bulletins (
     created_by   BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE anti_cheat_alerts (
+    id         BIGSERIAL PRIMARY KEY,
+    event_id   BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    rule       TEXT NOT NULL CHECK (rule IN ('shared_flag','volume_spike','ip_cluster')),
+    severity   TEXT NOT NULL DEFAULT 'warning' CHECK (severity IN ('info','warning','critical')),
+    subject    TEXT NOT NULL,
+    detail     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (event_id, rule, subject)
 );

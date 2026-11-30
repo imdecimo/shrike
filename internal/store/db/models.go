@@ -8,6 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AntiCheatAlert struct {
+	ID        int64              `json:"id"`
+	EventID   int64              `json:"event_id"`
+	Rule      string             `json:"rule"`
+	Severity  string             `json:"severity"`
+	Subject   string             `json:"subject"`
+	Detail    []byte             `json:"detail"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditLog struct {
 	ID          int64              `json:"id"`
 	ActorUserID pgtype.Int8        `json:"actor_user_id"`
@@ -78,6 +88,7 @@ type FlagSubmission struct {
 	IsValid         bool               `json:"is_valid"`
 	Reason          string             `json:"reason"`
 	Points          int32              `json:"points"`
+	Ip              string             `json:"ip"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 

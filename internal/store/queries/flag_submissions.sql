@@ -1,7 +1,7 @@
 -- name: InsertFlagSubmission :one
 INSERT INTO flag_submissions
-  (event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points)
-VALUES ($1,$2,$3,$4,$5,true,'',$6)
+  (event_id, round_id, submitter_team_id, victim_gamebox_id, flag_hash, is_valid, reason, points, ip)
+VALUES ($1,$2,$3,$4,$5,true,'',$6,$7)
 RETURNING *;
 
 -- name: GetGameboxByFlagHash :one
