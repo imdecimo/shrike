@@ -10,3 +10,6 @@
 !/internal/webui/dist/.gitkeep
 checkers/*
 !checkers/.gitkeep
+web/playwright-report/
+web/test-results/
+web/.playwright/

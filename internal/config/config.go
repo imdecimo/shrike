@@ -31,6 +31,7 @@ type Config struct {
 	PortRangeEnd           int
 	WorkerConcurrency      int
 	GameboxConcurrency     int
+	GameboxRuntime         string
 	CheckWorkerConcurrency int
 	SettleTimeoutSeconds   int
 	LogLevel               string
@@ -50,6 +51,7 @@ func Load() (Config, error) {
 		SecretKey:           []byte(env("SECRET_KEY", "")),
 		AdminBootstrapToken: env("ADMIN_BOOTSTRAP_TOKEN", ""),
 		CheckerDir:          env("CHECKER_DIR", "./checkers"),
+		GameboxRuntime:      env("GAMEBOX_RUNTIME", "docker"),
 		LogLevel:            env("LOG_LEVEL", "info"),
 		Timezone:            env("TZ", "Asia/Shanghai"),
 		UploadDir:           env("UPLOAD_DIR", "./data/uploads"),
@@ -101,6 +103,9 @@ func Load() (Config, error) {
 	}
 	if c.GameboxConcurrency < 1 || c.GameboxConcurrency > 32 {
 		errs = append(errs, fmt.Errorf("GAMEBOX_CONCURRENCY must be between 1 and 32"))
+	}
+	if c.GameboxRuntime != "docker" && c.GameboxRuntime != "fake" {
+		errs = append(errs, fmt.Errorf("GAMEBOX_RUNTIME must be docker or fake"))
 	}
 	c.CheckWorkerConcurrency, err = intEnv("CHECK_WORKER_CONCURRENCY", 16)
 	if err != nil {
