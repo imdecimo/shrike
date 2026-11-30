@@ -12,6 +12,7 @@ import { teamsApi } from '@/lib/teams'
 import type { EventAction, EventStatus, GameboxView, RealtimeTopic } from '@/lib/types'
 import { RoundClock } from '@/pages/screen/RoundClock'
 import { applyMessage, initialScreenState } from '@/pages/screen/state'
+import { AlertsPanel } from './AlertsPanel'
 import { BulletinPanel } from './BulletinPanel'
 import { InstanceMatrix } from './InstanceMatrix'
 import { RoundOpsPanel } from './RoundOpsPanel'
@@ -387,6 +388,8 @@ export function EventLivePage() {
           ) : null}
         </div>
       ) : null}
+
+      <AlertsPanel eventId={id} />
 
       <div className="space-y-2">
         <BulletinPanel

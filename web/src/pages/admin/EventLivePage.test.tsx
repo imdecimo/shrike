@@ -31,6 +31,7 @@ vi.mock('@/lib/console', () => ({
     recompute: vi.fn(),
     adjustments: vi.fn(),
     createAdjustment: vi.fn(),
+    alerts: vi.fn(),
     bulletins: vi.fn(),
     createBulletin: vi.fn(),
     updateBulletin: vi.fn(),
@@ -107,6 +108,7 @@ describe('EventLivePage', () => {
     vi.mocked(consoleApi.gameboxes).mockResolvedValue({ gameboxes: [], counts: {} })
     vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [] })
     vi.mocked(consoleApi.adjustments).mockResolvedValue({ adjustments: [] })
+    vi.mocked(consoleApi.alerts).mockResolvedValue({ alerts: [] })
     vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [] })
     vi.mocked(teamsApi.list).mockResolvedValue({ teams: [] })
     vi.mocked(eventsApi.get).mockResolvedValue({ id: 7, status: 'running' } as Event)
@@ -130,6 +132,20 @@ describe('EventLivePage', () => {
       })
     })
     await waitFor(() => expect(screen.getByText(/第 3 回合/)).toBeInTheDocument())
+  })
+
+  it('renders the anti-cheat alerts panel', async () => {
+    vi.mocked(consoleApi.alerts).mockResolvedValue({
+      alerts: [
+        {
+          id: 1, event_id: 7, rule: 'shared_flag', severity: 'warning',
+          subject: 'flag:1:2', detail: { teams: 3 }, created_at: '',
+        },
+      ],
+    })
+    renderPage()
+    expect(await screen.findByText('反作弊告警')).toBeInTheDocument()
+    expect(await screen.findByText('共享 Flag · flag:1:2')).toBeInTheDocument()
   })
 
   it('lets referees operate the console with a role badge', async () => {

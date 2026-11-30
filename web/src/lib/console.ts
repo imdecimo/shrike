@@ -1,6 +1,6 @@
 import { api } from './api'
 import type {
-  AdjustmentView, AdminBulletin, AuditEntry, GameboxView, Overview, RoundView,
+  AdjustmentView, AdminBulletin, AlertView, AuditEntry, GameboxView, Overview, RoundView,
 } from './types'
 
 export const consoleApi = {
@@ -28,6 +28,8 @@ export const consoleApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  alerts: (eventId: number, limit = 50) =>
+    api<{ alerts: AlertView[] }>(`/admin/events/${eventId}/alerts?limit=${limit}`),
   bulletins: (eventId: number) => api<{ bulletins: AdminBulletin[] }>(`/admin/events/${eventId}/bulletins`),
   createBulletin: (
     eventId: number,

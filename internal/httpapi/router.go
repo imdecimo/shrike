@@ -134,6 +134,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/events/{id}/gameboxes/provision", h.requireSession(h.provisionGameboxes))
 			r.Post("/events/{id}/gameboxes/reconcile", h.requireSession(h.reconcileGameboxes))
 			r.Post("/gameboxes/{id}/reset", h.requireSession(h.resetGamebox))
+			r.Get("/events/{id}/alerts", h.requireSession(h.listAlerts))
 			r.Get("/events/{id}/bulletins", h.requireSession(h.listAdminBulletins))
 			r.Post("/events/{id}/bulletins", h.requireSession(h.createBulletin))
 			r.Patch("/events/{id}/bulletins/{bulletinID}", h.requireSession(h.updateBulletin))

@@ -280,3 +280,13 @@ export type AuditEntry = {
   ip: string
   created_at: string
 }
+
+export type AlertView = {
+  id: number
+  event_id: number
+  rule: 'shared_flag' | 'volume_spike' | 'ip_cluster'
+  severity: 'info' | 'warning' | 'critical'
+  subject: string
+  detail: Record<string, unknown>
+  created_at: string
+}
