@@ -1,7 +1,7 @@
 TEST_DATABASE_URL ?= postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable
 BASE ?= http://localhost:8080
 
-.PHONY: dev api web db-up db-down generate test test-db test-fast build lint doctor ci smoke
+.PHONY: dev api web db-up db-down generate test test-db test-fast build lint doctor ci smoke e2e
 
 dev: api
 
@@ -44,3 +44,6 @@ ci: generate lint test build
 
 smoke:
 	BASE=$(BASE) ./scripts/smoke.sh
+
+e2e:
+	cd web && pnpm test:e2e
