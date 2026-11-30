@@ -42,14 +42,20 @@ func Run(ctx context.Context, cfg config.Config, out io.Writer) int {
 }
 
 func Checks(ctx context.Context, cfg config.Config) []Check {
-	expected, versionErr := store.MigrationsVersion()
-	migrationsErr := versionErr
-	if migrationsErr == nil {
+	dbErr := checkDatabase(ctx, cfg.DatabaseURL)
+	var migrationsErr error
+	if dbErr != nil {
+		// checkMigrations would just repeat the same connection failure; keep
+		// the entry so the doctor output still lists every check.
+		migrationsErr = fmt.Errorf("数据库不可用，跳过迁移检查: %w", dbErr)
+	} else if expected, err := store.MigrationsVersion(); err != nil {
+		migrationsErr = err
+	} else {
 		migrationsErr = checkMigrations(ctx, cfg.DatabaseURL, expected)
 	}
 	return []Check{
 		{Name: "config", Err: nil},
-		{Name: "database", Err: checkDatabase(ctx, cfg.DatabaseURL)},
+		{Name: "database", Err: dbErr},
 		{Name: "migrations", Err: migrationsErr},
 		{Name: "checker directory", Err: checkDirectory(cfg.CheckerDir)},
 		{Name: "port range", Err: validatePortRange(cfg.PortRangeStart, cfg.PortRangeEnd)},

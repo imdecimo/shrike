@@ -28,10 +28,11 @@ function formatTime(iso: string): string {
 export function AuditPanel({ eventId }: { eventId: number }) {
   const [actionDraft, setActionDraft] = useState('')
   const [filters, setFilters] = useState({ action: '', beforeId: 0 })
+  const [refresh, setRefresh] = useState(0)
   const [pages, setPages] = useState<AuditEntry[]>([])
 
   const query = useQuery({
-    queryKey: ['audit', eventId, filters],
+    queryKey: ['audit', eventId, filters, refresh],
     queryFn: () => consoleApi.audit(eventId, { action: filters.action, beforeId: filters.beforeId, limit: 50 }),
     retry: false,
   })
@@ -58,6 +59,8 @@ export function AuditPanel({ eventId }: { eventId: number }) {
             onClick={() => {
               setPages([])
               setFilters({ action: actionDraft.trim(), beforeId: 0 })
+              // 查询条件没变时也要重新拉取，给 queryKey 一个自增 nonce。
+              setRefresh((current) => current + 1)
             }}
           >
             查询

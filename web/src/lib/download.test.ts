@@ -49,6 +49,31 @@ describe('downloadText', () => {
 
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:download')
   })
+
+  it('writes exactly one UTF-8 BOM into the blob', async () => {
+    const { createObjectURL } = mockObjectURL()
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    downloadText('plain.csv', 'username,password\n')
+    downloadText('bom.csv', '\uFEFFusername,password\n')
+
+    const bytesOf = async (call: number) => {
+      const blob = createObjectURL.mock.calls[call]?.[0] as Blob
+      return Array.from(new Uint8Array(await blob.arrayBuffer()))
+    }
+    const bom = [0xef, 0xbb, 0xbf]
+    const plain = await bytesOf(0)
+    // BOM 必须以字节形式落进 Blob；Blob.text() 按编码规范会剥掉开头 BOM，
+    // 所以这里直接检查字节。
+    expect(plain.slice(0, 3)).toEqual(bom)
+    const prefixed = await bytesOf(1)
+    expect(prefixed.slice(0, 3)).toEqual(bom)
+    // 已经有 BOM 的输入不能再补一个：整个 Blob 里只应出现一次 BOM。
+    const bomCount = prefixed.filter(
+      (_, i) => prefixed[i] === 0xef && prefixed[i + 1] === 0xbb && prefixed[i + 2] === 0xbf,
+    ).length
+    expect(bomCount).toBe(1)
+  })
 })
 
 describe('ensureBOM', () => {

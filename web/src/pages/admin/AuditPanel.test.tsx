@@ -79,6 +79,27 @@ describe('AuditPanel', () => {
     )
   })
 
+  it('refetches when 查询 is pressed twice with the same draft', async () => {
+    vi.mocked(consoleApi.audit).mockResolvedValue({
+      entries: [entry({ id: 4, action: 'score.adjusted' })],
+      next_before_id: null,
+    })
+    renderPanel()
+    await waitFor(() => expect(consoleApi.audit).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('动作过滤'), {
+      target: { value: 'score.adjusted' },
+    })
+    const query = screen.getByRole('button', { name: '查询' })
+    fireEvent.click(query)
+    await waitFor(() => expect(consoleApi.audit).toHaveBeenCalledTimes(2))
+    // 草稿没改，第二次点击仍然必须重新拉取（并回到第一页）。
+    fireEvent.click(query)
+    await waitFor(() => expect(consoleApi.audit).toHaveBeenCalledTimes(3))
+    expect(consoleApi.audit).toHaveBeenLastCalledWith(7, {
+      action: 'score.adjusted', beforeId: 0, limit: 50,
+    })
+  })
+
   it('appends the next page below the first, newest first', async () => {
     vi.mocked(consoleApi.audit)
       .mockResolvedValueOnce({

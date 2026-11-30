@@ -37,6 +37,9 @@ func TestMigrationState(t *testing.T) {
 	if err := migrationState(5, 5, true); err == nil {
 		t.Fatalf("dirty should fail")
 	}
+	if err := migrationState(6, 5, false); err == nil {
+		t.Fatalf("version ahead of binary should fail")
+	}
 }
 
 func TestBackupDirWritable(t *testing.T) {

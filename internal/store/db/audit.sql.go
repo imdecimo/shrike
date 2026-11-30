@@ -195,3 +195,72 @@ func (q *Queries) ListEventAuditLogs(ctx context.Context, arg ListEventAuditLogs
 	}
 	return items, nil
 }
+
+const listEventAuditLogsAfter = `-- name: ListEventAuditLogsAfter :many
+SELECT a.id, a.actor_user_id, COALESCE(u.username, '') AS actor_username,
+       a.event_id, a.action, COALESCE(a.target_type, '') AS target_type,
+       COALESCE(a.target_id, '') AS target_id, a.detail, a.ip, a.created_at
+FROM audit_logs a
+LEFT JOIN users u ON u.id = a.actor_user_id
+WHERE a.event_id = $1::bigint
+  AND ($2::text = '' OR a.action = $2)
+  AND a.id > $3::bigint
+ORDER BY a.id ASC
+LIMIT $4
+`
+
+type ListEventAuditLogsAfterParams struct {
+	EventID  int64  `json:"event_id"`
+	Action   string `json:"action"`
+	AfterID  int64  `json:"after_id"`
+	RowLimit int32  `json:"row_limit"`
+}
+
+type ListEventAuditLogsAfterRow struct {
+	ID            int64              `json:"id"`
+	ActorUserID   pgtype.Int8        `json:"actor_user_id"`
+	ActorUsername string             `json:"actor_username"`
+	EventID       pgtype.Int8        `json:"event_id"`
+	Action        string             `json:"action"`
+	TargetType    string             `json:"target_type"`
+	TargetID      string             `json:"target_id"`
+	Detail        []byte             `json:"detail"`
+	Ip            string             `json:"ip"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListEventAuditLogsAfter(ctx context.Context, arg ListEventAuditLogsAfterParams) ([]ListEventAuditLogsAfterRow, error) {
+	rows, err := q.db.Query(ctx, listEventAuditLogsAfter,
+		arg.EventID,
+		arg.Action,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEventAuditLogsAfterRow
+	for rows.Next() {
+		var i ListEventAuditLogsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorUserID,
+			&i.ActorUsername,
+			&i.EventID,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.Detail,
+			&i.Ip,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

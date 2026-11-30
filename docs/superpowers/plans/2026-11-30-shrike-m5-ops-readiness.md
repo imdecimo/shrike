@@ -1667,6 +1667,8 @@ psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -c 'DROP DATABASE shrike_restore_test'
 
 Expected: 导入无错误；`events`/`users` 计数与源库一致；`schema_migrations` 的 `dirty` 为 `f`；临时库已删除。
 
+开发库是空的（`events`/`users` 都是 0），所以“计数一致”只是 0 对 0。为验证真实数据，另在 scratch 库 `shrike_drill_src` 里插入种子（users/events/teams/team_members/audit_logs），再 `pg_dump` 导入 `shrike_restore_test_data` 做逐表计数与序列校验（见下方验收记录）。宿主机 `pg_dump` 版本高于数据库时，dump 里的 `SET transaction_timeout = 0;` 需要过滤；`deploy/backup.sh` 在 `postgres:16-alpine` 容器内执行，不受影响。
+
 - [ ] **Step 2: 全量验证**
 
 ```bash
@@ -1693,7 +1695,7 @@ Expected: 全部通过；`gofmt -l` 为空；lint 只允许既有 warning。
 
 - 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事详情「审计」页签。
 - 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
-- 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库恢复演练通过（events/users 计数一致）。
+- 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。
 - 自检：`platform doctor` 增加迁移版本与备份目录检查。
 - 边界：反作弊告警、Playwright E2E、k6 压测与演练赛验收在 Plan 5B / M6。
 ```

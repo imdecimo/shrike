@@ -20,9 +20,13 @@ COMPOSE_FILE=/srv/shrike/deploy/docker-compose.yml BACKUP_DIR=/srv/shrike/backup
 - `uploads-<ts>.tar.gz`：平台容器 `/data/uploads` 的归档，已用 `tar -tzf` 校验。
 - `manifest-<ts>.sha256`：两个归档的校验和。
 
+三个产物是一套：只有 `manifest-<ts>.sha256` 写出后才算备份成功；任何一步失败，脚本会删掉已改名的 `db-*` 与 `uploads-*`，不会留下“有 dump 没 manifest”的半套备份。同一时间只允许一个备份进程（`$BACKUP_DIR/.lock`），cron 重叠时后来的进程直接失败。
+
 脚本以 `umask 077` 运行：新建的 `BACKUP_DIR` 为 `0700`，归档与 manifest 为 `0600`。保留策略：`RETENTION_DAYS`（默认 14）天前的 `db-*`、`uploads-*`、`manifest-*` 与 `*.tmp` 会被删除，备份目录里的其它文件不受影响。建议把 `BACKUP_DIR` 放到独立磁盘并纳入主机级异地备份。
 
 ## 恢复
+
+先提醒一句：恢复应安排在两轮之间。备份是某一时刻的快照，正在运行的靶机容器与快照之后的提交、比分可能对不上，恢复会丢掉快照之后的所有写入。
 
 把 `<ts>` 换成要恢复的时间戳（例如 `20261130-191747`），然后整段执行。路径全是绝对路径，不依赖当前目录：
 
@@ -69,6 +73,16 @@ docker compose -f /srv/shrike/deploy/docker-compose.yml exec platform /platform 
 - 第 3 步用 `--single-transaction` + `ON_ERROR_STOP=1`：gunzip 或 psql 中途出错时整个事务回滚，数据库保持恢复前状态，不会出现 schema 已清空却没有数据的情况。
 - 第 4 步在平台容器停止后执行；`docker compose run` 复用同一套卷与环境变量。
 - 恢复后若 Flag 无法解密（选手端显示异常、Checker 报错），先检查 `deploy/.env` 里的 `SECRET_KEY` 是否与备份时一致。
+
+### 换机恢复
+
+换到一台新宿主机时，恢复流程不变，但镜像与靶机容器都要重新准备：
+
+1. 拉取基础镜像：`docker compose -f /srv/shrike/deploy/docker-compose.yml pull postgres caddy`；平台镜像在宿主机上 `docker compose -f /srv/shrike/deploy/docker-compose.yml build platform`（或导入离线镜像）。靶机镜像不会随 Compose 恢复，先确认每个赛事的靶机镜像可拉取，必要时逐个 `docker pull`。
+2. 按上一节的第 1–5 步导入数据库与上传目录并启动平台；`deploy/.env` 里的 `SECRET_KEY`、`POSTGRES_PASSWORD`、端口池与备份时保持一致。
+3. 恢复后靶机容器一个都不在新宿主机上——从宿主机看是全部停止（`stopped`），数据库里仍只是备份时的旧状态，不要把它当作“在运行”。平台启动会自动对账 `ready/running/paused/finished` 赛事：缺失容器被标成 `error`（`容器不存在`），已退出的标成 `stopped`。
+4. 重建容器：对 `ready/running/paused` 赛事先 `POST /api/admin/events/<id>/gameboxes/reconcile` 看清缺口，再 `POST /api/admin/events/<id>/gameboxes/provision` 重建 `pending`/`error` 实例；`stopped` 实例不会被 provision 复活，需要逐个 `POST /api/admin/gameboxes/<id>/reset`。`finished` 赛事要先重新开启才能 provision/reset。
+5. 验证：在运维台总览核对赛事状态与靶机数量，再挑一个靶机从选手入口访问，确认 `PUBLIC_HOST:端口` 可达。
 
 ## 定时备份
 

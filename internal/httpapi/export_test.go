@@ -84,6 +84,18 @@ func TestExportScoresNeutralisesFormulas(t *testing.T) {
 	if want := `' =HYPERLINK("https://evil")`; rows[1][2] != want {
 		t.Fatalf("leading-space team name cell = %q, want %q", rows[1][2], want)
 	}
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE teams SET name=$2 WHERE id=$1`, env.teamID, "\n=1+1"); err != nil {
+		t.Fatalf("rename team with leading newline: %v", err)
+	}
+	rec = env.get("/api/admin/events/"+itoa(env.eventID)+"/export/scores.csv", env.adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rows = parseCSVBody(t, rec.Body.String())
+	if want := "'\n=1+1"; rows[1][2] != want {
+		t.Fatalf("leading-newline team name cell = %q, want %q", rows[1][2], want)
+	}
 }
 
 func TestExportSubmissionsAndAuditDoNotLeakFlags(t *testing.T) {
@@ -146,6 +158,48 @@ func TestExportUnknownEventNotFound(t *testing.T) {
 		}
 		if !strings.Contains(rec.Body.String(), "event_not_found") {
 			t.Fatalf("%s export error body = %s", kind, rec.Body.String())
+		}
+	}
+}
+
+func TestExportAuditCSVIncludesAllRowsAscending(t *testing.T) {
+	env := newAuditEnv(t)
+	// newAuditEnv seeds two rows on the event plus one on another event; add a
+	// third so this exercises the paged export beyond a single page boundary
+	// (the page size stays 1000, but ordering is what the old DESC export got
+	// wrong).
+	if _, err := env.pool.Exec(context.Background(),
+		`INSERT INTO audit_logs (event_id, action, detail, ip) VALUES ($1,'team.created','{}','10.0.0.3')`,
+		env.eventID); err != nil {
+		t.Fatalf("insert third audit row: %v", err)
+	}
+	rec := env.get(t, "/api/admin/events/"+itoa(env.eventID)+"/export/audit.csv", env.adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("cache-control = %q", cc)
+	}
+	rows := parseCSVBody(t, rec.Body.String())
+	if len(rows) != 4 { // header + 3 audit rows for the event
+		t.Fatalf("rows = %d: %v", len(rows), rows)
+	}
+	lastID := int64(0)
+	actions := make(map[string]bool, len(rows)-1)
+	for _, row := range rows[1:] {
+		id, err := strconv.ParseInt(row[0], 10, 64)
+		if err != nil {
+			t.Fatalf("id cell %q: %v", row[0], err)
+		}
+		if id <= lastID {
+			t.Fatalf("audit csv ids not ascending: %v", rows[1:])
+		}
+		lastID = id
+		actions[row[3]] = true
+	}
+	for _, want := range []string{"event.status_changed", "score.adjusted", "team.created"} {
+		if !actions[want] {
+			t.Fatalf("audit csv missing action %q: %v", want, rows[1:])
 		}
 	}
 }
