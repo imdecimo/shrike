@@ -7,7 +7,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventSettingsPage } from '@/pages/admin/EventSettingsPage'
 import { EventLayout } from './EventLayout'
@@ -164,6 +164,40 @@ describe('EventLayout', () => {
     expect(await screen.findByRole('button', { name: '暂停' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '结束' })).toBeInTheDocument()
     expect(screen.queryByText(/当前为配置只读视图/)).toBeNull()
+  })
+
+  it('asks for confirmation before finishing from the event header', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const fetchMock = stubEventApi({
+      handler: (url, init) =>
+        url === '/api/admin/events/7/transition' && init?.method === 'POST'
+          ? json(eventPayload({ status: 'finished' }))
+          : undefined,
+    })
+    renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '结束' }))
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(findCall(fetchMock, '/api/admin/events/7/transition', 'POST')).toBeUndefined()
+  })
+
+  it('finishes the event from the header once confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const fetchMock = stubEventApi({
+      handler: (url, init) =>
+        url === '/api/admin/events/7/transition' && init?.method === 'POST'
+          ? json(eventPayload({ status: 'finished' }))
+          : undefined,
+    })
+    renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '结束' }))
+
+    await waitFor(() => {
+      const call = findCall(fetchMock, '/api/admin/events/7/transition', 'POST')
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: 'finish' })
+    })
   })
 
   it('hides lifecycle writes and shows the read-only notice for a referee', async () => {

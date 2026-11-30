@@ -151,6 +151,11 @@ export function EventHeader() {
   const deletable = (event.status === 'draft' || event.status === 'archived') && canManageStaff
   const mutating = transitionEvent.isPending || preflightEvent.isPending
 
+  const handleTransition = (action: EventAction) => {
+    if (action === 'finish' && !window.confirm('确定结束比赛吗？')) return
+    transitionEvent.mutate(action)
+  }
+
   const handleDelete = () => {
     const confirmed = window.confirm(
       `确定要删除赛事「${event.name}」吗？删除后无法恢复。`,
@@ -234,7 +239,7 @@ export function EventHeader() {
                     key={item.action}
                     variant={item.danger ? 'destructive' : 'outline'}
                     disabled={mutating}
-                    onClick={() => transitionEvent.mutate(item.action)}
+                    onClick={() => handleTransition(item.action)}
                   >
                     {item.label}
                   </Button>
