@@ -1,6 +1,7 @@
 import { Navigate, createRootRoute, createRoute, createRouter, useParams } from '@tanstack/react-router'
 import { Root } from './components/AppShell'
 import { ErrorState } from './components/ErrorState'
+import { PlayerLayout } from './components/PlayerLayout'
 import { AdminLayout } from './components/admin/AdminLayout'
 import { EventLayout } from './components/admin/EventLayout'
 import { useMe, useSetupStatus } from './lib/auth'
@@ -199,21 +200,27 @@ const screenRoute = createRoute({
   component: ScreenPage,
 })
 
-const playRoute = createRoute({
+const playLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/play',
+  component: PlayerLayout,
+})
+
+const playRoute = createRoute({
+  getParentRoute: () => playLayoutRoute,
+  path: '/',
   component: PlayPage,
 })
 
 const playTeamRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/play/team',
+  getParentRoute: () => playLayoutRoute,
+  path: '/team',
   component: PlayTeamPage,
 })
 
 const playScoreboardRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/play/scoreboard',
+  getParentRoute: () => playLayoutRoute,
+  path: '/scoreboard',
   component: PlayScoreboardPage,
 })
 
@@ -242,9 +249,7 @@ export const router = createRouter({
       ]),
     ]),
     screenRoute,
-    playRoute,
-    playTeamRoute,
-    playScoreboardRoute,
+    playLayoutRoute.addChildren([playRoute, playTeamRoute, playScoreboardRoute]),
     passwordRoute,
   ]),
 })
