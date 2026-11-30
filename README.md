@@ -1,6 +1,6 @@
 # Shrike
 
-现代化 AWD CTF 赛事平台。M5 运维部分（5A：审计/导出/备份/部署文档）已完成；反作弊、E2E 与压测归 Plan 5B。
+现代化 AWD CTF 赛事平台。M5 运维部分（5A：审计/导出/备份/部署文档；5B：安全与反作弊）已完成；Playwright E2E、k6 压测与演练赛验收归 Plan 5C/M6。
 
 ## 环境要求
 
@@ -373,7 +373,7 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 
 ## M5 运维就绪（Plan 5A）
 
-M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、doctor 迁移/备份检查与部署文档。反作弊、E2E、压测与演练验收归 Plan 5B/M6。
+M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、doctor 迁移/备份检查与部署文档。安全与反作弊（5B）见下节；Playwright E2E、k6 压测与演练赛验收归 Plan 5C/M6。
 
 ### M5 验收记录（Plan 5A）
 
@@ -383,6 +383,13 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。
 - 自检：`platform doctor` 增加迁移版本检查与备份目录检查（仅在设置 BACKUP_DIR 时检查备份目录）。
 - 边界：反作弊告警、Playwright E2E、k6 压测与演练赛验收在 Plan 5B / M6。
+
+### M5 安全与反作弊（Plan 5B）
+
+- 反作弊只告警：共享 Flag、IP 聚集、提交量异常，管理端运维台可见。
+- WS 每用户/token 每赛事最多 5 条连接；Origin 允许 `PUBLIC_BASE_URL`；空闲赛事状态回收。
+- 验收 6/7：权限矩阵测试（`TestSecurityMatrix`）与审计复盘（`TestAuditReplayResetAdjustRecompute`、`docs/audit-replay.md`）。
+- 安全说明见 [docs/security.md](docs/security.md)；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。
 
 ## 检查
 
