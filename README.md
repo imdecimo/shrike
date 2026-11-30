@@ -365,7 +365,7 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 
 ### 边界（Plan 4B）
 
-- 审计查看与导出、备份、压测在 Plan 5。
+- 审计查看与导出、压测在 Plan 5；备份与恢复见 [docs/backup-restore.md](docs/backup-restore.md)。
 - 选手端自助重置只在赛事开启 `self_reset=cooldown` 时出现，其余重置仍由裁判在运维台操作；结束赛事、对账/拉起与公告写仍只属于 `admin`/`platform_admin`。
 - 单实例内存 hub，多实例部署不在 v1 范围。
 
