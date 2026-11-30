@@ -19,13 +19,15 @@ export function AdminLayout() {
   if (me.isLoading) return <p className="p-6 text-sm text-slate-400">正在加载…</p>
   if (!me.data) return <Navigate to="/login" />
 
+  // '/admin/' 也是平台概览；比较前去掉多余尾部斜杠。
+  const normalized = pathname.replace(/\/+$/, '') || '/'
   const isPlatformAdmin = me.data.user.role === 'platform_admin'
-  if (!isPlatformAdmin && isPlatformOnlyPath(pathname)) {
+  if (!isPlatformAdmin && isPlatformOnlyPath(normalized)) {
     return <Navigate to="/admin/events" />
   }
 
   // 赛事工作区由 EventLayout 自己提供侧栏（Task 2）；这里先跳过平台侧栏。
-  if (/^\/admin\/events\/[^/]+/.test(pathname)) {
+  if (/^\/admin\/events\/[^/]+/.test(normalized)) {
     return <Outlet />
   }
 

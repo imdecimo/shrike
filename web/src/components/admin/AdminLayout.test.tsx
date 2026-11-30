@@ -72,12 +72,26 @@ it('renders the platform sidebar for a platform admin', async () => {
   expect(screen.getByRole('link', { name: '概览' })).toBeInTheDocument()
 })
 
-it('sends staff from /admin to the event list without platform entries', async () => {
-  stubMe('staff')
+it('sends non-platform users from /admin to the event list without platform entries', async () => {
+  stubMe('user')
   renderAdmin('/admin')
   expect(await screen.findByRole('heading', { name: '赛事' })).toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '用户' })).toBeNull()
   expect(screen.queryByRole('link', { name: '概览' })).toBeNull()
+})
+
+it('sends non-platform users from /admin/ to the event list', async () => {
+  stubMe('user')
+  renderAdmin('/admin/')
+  expect(await screen.findByRole('heading', { name: '赛事' })).toBeInTheDocument()
+  expect(screen.queryByText('平台概览页')).toBeNull()
+})
+
+it('sends non-platform users from a platform-only subpage to the event list', async () => {
+  stubMe('user')
+  renderAdmin('/admin/users')
+  expect(await screen.findByRole('heading', { name: '赛事' })).toBeInTheDocument()
+  expect(screen.queryByText('用户管理')).toBeNull()
 })
 
 it('skips the platform sidebar inside an event workspace route', async () => {

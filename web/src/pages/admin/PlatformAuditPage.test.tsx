@@ -18,5 +18,8 @@ it('loads global audit without an event filter', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><PlatformAuditPage /></QueryClientProvider>)
   expect(await screen.findByText('auth.login.success')).toBeInTheDocument()
+  const auditCall = fetchMock.mock.calls.find(([u]) => String(u).startsWith('/api/admin/audit?'))
+  expect(auditCall).toBeTruthy()
+  expect(String(auditCall![0])).not.toContain('event_id=')
   expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/admin/audit?'))).toBe(true)
 })
