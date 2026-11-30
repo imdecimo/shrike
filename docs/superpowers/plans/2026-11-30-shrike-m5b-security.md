@@ -617,8 +617,8 @@ func TestEvaluateAlertsFlagsVolumeSpike(t *testing.T) {
 		eventID).Scan(&targetID); err != nil {
 		t.Fatalf("target: %v", err)
 	}
-	teams := make([]int64, 0, 4)
-	for _, name := range []string{"A", "B", "C", "D"} {
+	teams := make([]int64, 0, 10)
+	for _, name := range []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} {
 		var id int64
 		if err := pool.QueryRow(ctx,
 			`INSERT INTO teams (event_id,name,invite_code,status) VALUES ($1,$2,$3,'approved') RETURNING id`,
@@ -633,7 +633,9 @@ func TestEvaluateAlertsFlagsVolumeSpike(t *testing.T) {
 		eventID, teams[0], targetID).Scan(&boxID); err != nil {
 		t.Fatalf("gamebox: %v", err)
 	}
-	counts := []int{1, 1, 1, 10}
+	// 9 teams with 1 submission, 1 team with 30: mean 3.9, σ 8.6, limit 29.7,
+	// so the 30-submission team is the only one above mean+3σ.
+	counts := []int{1, 1, 1, 1, 1, 1, 1, 1, 1, 30}
 	for i, teamID := range teams {
 		for n := 0; n < counts[i]; n++ {
 			if _, err := q.InsertFlagSubmission(ctx, db.InsertFlagSubmissionParams{
