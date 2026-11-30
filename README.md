@@ -371,6 +371,16 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 
 部署、容量与升级：见 [docs/deploy.md](docs/deploy.md)；备份恢复见 [docs/backup-restore.md](docs/backup-restore.md)。
 
+## M5 运维就绪（Plan 5A）
+
+### M5 验收记录（Plan 5A）
+
+- 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事详情「审计」页签。
+- 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
+- 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库恢复演练通过（events/users 计数一致）。
+- 自检：`platform doctor` 增加迁移版本与备份目录检查。
+- 边界：反作弊告警、Playwright E2E、k6 压测与演练赛验收在 Plan 5B / M6。
+
 ## 检查
 
 ```bash
