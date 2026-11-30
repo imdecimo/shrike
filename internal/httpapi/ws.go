@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,17 +23,14 @@ type wsMessage struct {
 	At    time.Time `json:"at"`
 }
 
+const wsMaxConnections = 5
+
+// CheckOrigin is permissive because the handshake's origin is validated by
+// originAllowed before the upgrade.
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 4096,
-	CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		if origin == "" {
-			return true
-		}
-		u, err := url.Parse(origin)
-		return err == nil && u.Host == r.Host
-	},
+	CheckOrigin:     func(*http.Request) bool { return true },
 }
 
 func parseTopics(raw string) ([]string, error) {
@@ -64,12 +60,14 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since, _ := strconv.ParseUint(r.URL.Query().Get("since"), 10, 64)
+	var key string
 	if token := r.URL.Query().Get("token"); token != "" {
 		ev, err := h.q.GetEventByScreenToken(r.Context(), token)
 		if err != nil || ev.ID != eventID {
 			writeError(w, http.StatusUnauthorized, "bad_screen_token", "大屏凭证无效")
 			return
 		}
+		key = "screen:" + token + ":" + strconv.FormatInt(eventID, 10)
 	} else {
 		su, ok := sessionFrom(r.Context())
 		if !ok {
@@ -94,7 +92,20 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		key = "user:" + strconv.FormatInt(su.UserID, 10) + ":" + strconv.FormatInt(eventID, 10)
 	}
+	// Origin is checked before the connection cap so a foreign page is always
+	// rejected as 403 — even when the caller's cap is already full — and cannot
+	// probe another account's cap state.
+	if !originAllowed(r, h.cfg.PublicBaseURL) {
+		writeError(w, http.StatusForbidden, "bad_origin", "来源不被允许")
+		return
+	}
+	if !h.wsConns.acquire(key, wsMaxConnections) {
+		writeError(w, http.StatusTooManyRequests, "too_many_connections", "该账号的连接数已达上限")
+		return
+	}
+	defer h.wsConns.release(key)
 	if h.hub == nil {
 		writeError(w, http.StatusServiceUnavailable, "realtime_unavailable", "实时服务不可用")
 		return
@@ -140,7 +151,8 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 		for _, topic := range topics {
 			data, err := h.hub.Snapshot(r.Context(), eventID, topic)
 			if err != nil {
-				_ = write(wsMessage{Type: "error", Topic: topic, Data: err.Error(), At: time.Now().UTC()})
+				h.log.Warn("snapshot failed", "event_id", eventID, "topic", topic, "error", err)
+				_ = write(wsMessage{Type: "error", Topic: topic, Data: "snapshot_unavailable", At: time.Now().UTC()})
 				continue
 			}
 			if err := write(wsMessage{Type: "snapshot", Topic: topic, Seq: snapshotSeq, Data: data, At: time.Now().UTC()}); err != nil {

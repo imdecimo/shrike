@@ -97,6 +97,69 @@ func TestHubAheadSinceNeedsSnapshot(t *testing.T) {
 	}
 }
 
+func TestHubDropsIdleEventState(t *testing.T) {
+	h := New(4, 4)
+	sub, _, _, err := h.Subscribe(context.Background(), 9, []string{"round"}, 0)
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	sub.Close()
+	h.mu.Lock()
+	_, exists := h.states[9]
+	h.mu.Unlock()
+	if exists {
+		t.Fatalf("idle event state was not reclaimed")
+	}
+}
+
+func TestHubSeqContinuesAfterReclaim(t *testing.T) {
+	h := New(4, 4)
+	h.Publish(9, "round", "a")
+	h.Publish(9, "round", "b")
+	h.Publish(9, "round", "c")
+	sub, _, _, err := h.Subscribe(context.Background(), 9, []string{"round"}, 0)
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	sub.Close()
+	if got := h.CurrentSeq(9); got != 3 {
+		t.Fatalf("CurrentSeq after reclaim = %d, want 3", got)
+	}
+	// With no publish since the reclaim the ring is gone but the watermark is
+	// not; since == watermark must ask for a snapshot, not silently replay.
+	sub2, replay, needSnapshot, err := h.Subscribe(context.Background(), 9, []string{"round"}, 3)
+	if err != nil {
+		t.Fatalf("Subscribe since=3 after reclaim: %v", err)
+	}
+	if !needSnapshot || len(replay) != 0 {
+		t.Fatalf("since=3 after reclaim needSnapshot=%v replay=%+v", needSnapshot, replay)
+	}
+	sub2.Close()
+	h.Publish(9, "round", "d")
+	if got := h.CurrentSeq(9); got != 4 {
+		t.Fatalf("CurrentSeq after publish = %d, want 4", got)
+	}
+	sub4, replay, needSnapshot, err := h.Subscribe(context.Background(), 9, []string{"round"}, 3)
+	if err != nil {
+		t.Fatalf("Subscribe since=3: %v", err)
+	}
+	defer sub4.Close()
+	if needSnapshot {
+		t.Fatalf("since=3 should replay, not snapshot")
+	}
+	if len(replay) != 1 || replay[0].Seq != 4 {
+		t.Fatalf("replay = %+v, want exactly seq 4", replay)
+	}
+	sub3, replay, needSnapshot, err := h.Subscribe(context.Background(), 9, []string{"round"}, 0)
+	if err != nil {
+		t.Fatalf("Subscribe since=0: %v", err)
+	}
+	defer sub3.Close()
+	if !needSnapshot || len(replay) != 0 {
+		t.Fatalf("since=0 needSnapshot=%v replay=%+v", needSnapshot, replay)
+	}
+}
+
 func TestHubSnapshot(t *testing.T) {
 	h := New(4, 4)
 	h.SetSnapshot(func(_ context.Context, eventID int64, topic string) (any, error) {

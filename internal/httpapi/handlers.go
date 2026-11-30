@@ -48,6 +48,7 @@ type Handlers struct {
 	submitLimiter    *keyedLimiter
 	batchFlagLimiter *keyedLimiter
 	selfResetLimiter *keyedLimiter
+	wsConns          *connTracker
 
 	loginLimiter *keyedLimiter
 	dummyHash    string
@@ -98,6 +99,7 @@ func newHandlers(deps Deps) *Handlers {
 		submitLimiter:    newKeyedLimiter(),
 		batchFlagLimiter: newKeyedLimiter(),
 		selfResetLimiter: newKeyedLimiter(),
+		wsConns:          newConnTracker(),
 		loginLimiter:     newKeyedLimiter(), dummyHash: dummy,
 		loginPerIPRate:   rate.Limit(loginIPAttemptsPerMinute / 60.0),
 		loginPerIPBurst:  loginIPAttemptsPerMinute,

@@ -29,8 +29,12 @@ type Event struct {
 type SnapshotFunc func(ctx context.Context, eventID int64, topic string) (any, error)
 
 type Hub struct {
-	mu       sync.Mutex
-	states   map[int64]*state
+	mu     sync.Mutex
+	states map[int64]*state
+	// seqs keeps the last published seq per event after its state is
+	// reclaimed, so a recreated state never rewinds and replays a seq a
+	// client has already consumed.
+	seqs     map[int64]uint64
 	snapshot SnapshotFunc
 	ringSize int
 	buffer   int
@@ -57,7 +61,7 @@ func New(ringSize, buffer int) *Hub {
 	if buffer <= 0 {
 		buffer = 64
 	}
-	return &Hub{states: map[int64]*state{}, ringSize: ringSize, buffer: buffer}
+	return &Hub{states: map[int64]*state{}, seqs: map[int64]uint64{}, ringSize: ringSize, buffer: buffer}
 }
 
 func (h *Hub) SetSnapshot(fn SnapshotFunc) {
@@ -69,7 +73,7 @@ func (h *Hub) SetSnapshot(fn SnapshotFunc) {
 func (h *Hub) stateLocked(eventID int64) *state {
 	st := h.states[eventID]
 	if st == nil {
-		st = &state{subs: map[*Subscriber]struct{}{}}
+		st = &state{seq: h.seqs[eventID], subs: map[*Subscriber]struct{}{}}
 		h.states[eventID] = st
 	}
 	return st
@@ -83,6 +87,7 @@ func (h *Hub) Publish(eventID int64, topic string, data any) {
 	defer h.mu.Unlock()
 	st := h.stateLocked(eventID)
 	st.seq++
+	h.seqs[eventID] = st.seq
 	ev := Event{Topic: topic, Seq: st.seq, Type: "event", Data: data, At: time.Now().UTC()}
 	st.ring = append(st.ring, ev)
 	if len(st.ring) > h.ringSize {
@@ -138,7 +143,7 @@ func (h *Hub) CurrentSeq(eventID int64) uint64 {
 	if st := h.states[eventID]; st != nil {
 		return st.seq
 	}
-	return 0
+	return h.seqs[eventID]
 }
 
 func (h *Hub) Snapshot(ctx context.Context, eventID int64, topic string) (any, error) {
@@ -161,6 +166,9 @@ func (s *Subscriber) Close() {
 	defer s.hub.mu.Unlock()
 	if st := s.hub.states[s.eventID]; st != nil {
 		delete(st.subs, s)
+		if len(st.subs) == 0 {
+			delete(s.hub.states, s.eventID)
+		}
 	}
 	s.closeOnce.Do(func() { close(s.ch) })
 }

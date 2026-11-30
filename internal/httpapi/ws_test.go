@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -20,10 +22,15 @@ import (
 
 func newWSEnv(t *testing.T) (*pgxpool.Pool, *db.Queries, *realtime.Hub, http.Handler, int64, string) {
 	t.Helper()
+	return newWSEnvWithCfg(t, config.Config{AppEnv: "development"})
+}
+
+func newWSEnvWithCfg(t *testing.T, cfg config.Config) (*pgxpool.Pool, *db.Queries, *realtime.Hub, http.Handler, int64, string) {
+	t.Helper()
 	pool := storetest.NewDB(t)
 	q := db.New(pool)
 	hub := realtime.New(64, 8)
-	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q, Hub: hub})
+	h := New(Deps{Cfg: cfg, Pool: pool, Queries: q, Hub: hub})
 	ctx := context.Background()
 	var eventID int64
 	if err := pool.QueryRow(ctx,
@@ -53,6 +60,20 @@ func dialWS(t *testing.T, h http.Handler, path, cookie string) *websocket.Conn {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn
+}
+
+func dialWSHeader(t *testing.T, srv *httptest.Server, path string, header http.Header) (*websocket.Conn, int) {
+	t.Helper()
+	conn, resp, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+path, header)
+	if err != nil {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		return nil, status
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn, http.StatusSwitchingProtocols
 }
 
 func readWS(t *testing.T, conn *websocket.Conn) wsMessage {
@@ -104,6 +125,13 @@ func TestWSReconnectReplaysMissedEvents(t *testing.T) {
 	first := readWS(t, conn)
 	if first.Type != "event" || first.Data != "first" {
 		t.Fatalf("live frame = %+v", first)
+	}
+	// Idle event state is reclaimed when the last subscriber leaves, so the
+	// replay ring only survives while another subscriber keeps it alive. This
+	// mirrors the multi-tab case: one tab stays open, the other reconnects.
+	keeper := dialWS(t, h, path, token)
+	if msg := readWS(t, keeper); msg.Type != "snapshot" {
+		t.Fatalf("keeper frame = %+v", msg)
 	}
 	_ = conn.Close()
 
@@ -211,6 +239,107 @@ func TestWSDisabledAccountForbidden(t *testing.T) {
 	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard"
 	if status := dialWSStatus(t, h, path, token); status != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", status)
+	}
+}
+
+func TestWSConnectionCap(t *testing.T) {
+	_, _, _, h, eventID, token := newWSEnv(t)
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=round"
+	conns := make([]*websocket.Conn, 0, 5)
+	for i := 0; i < 5; i++ {
+		conns = append(conns, dialWS(t, h, path, token))
+	}
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	header := http.Header{"Cookie": []string{sessionCookieName + "=" + token}}
+	_, resp, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+path, header)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("6th connection = %v status %v", err, resp)
+	}
+	// A foreign origin is rejected as 403 even while this key's cap is full.
+	evil := http.Header{
+		"Cookie": []string{sessionCookieName + "=" + token},
+		"Origin": []string{"https://evil.example"},
+	}
+	if _, status := dialWSHeader(t, srv, path, evil); status != http.StatusForbidden {
+		t.Fatalf("bad origin with a full cap = %d, want 403", status)
+	}
+
+	// Closing one connection must give the slot back to the same key.
+	_ = conns[0].Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conn, status := dialWSHeader(t, srv, path, header)
+		if conn != nil {
+			break
+		}
+		if status != http.StatusTooManyRequests || time.Now().After(deadline) {
+			t.Fatalf("dial after releasing a slot = status %d, want a successful handshake", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestWSRejectsBadOrigin(t *testing.T) {
+	_, _, _, h, eventID, _ := newWSEnv(t)
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard&token=screen-ws"
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	if _, status := dialWSHeader(t, srv, path, http.Header{"Origin": []string{"https://evil.example"}}); status != http.StatusForbidden {
+		t.Fatalf("evil origin status = %d, want 403", status)
+	}
+	conn, status := dialWSHeader(t, srv, path, http.Header{"Origin": []string{srv.URL}})
+	if conn == nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("same origin status = %d, want a successful handshake", status)
+	}
+	if msg := readWS(t, conn); msg.Type != "snapshot" || msg.Topic != "scoreboard" {
+		t.Fatalf("same origin frame = %+v", msg)
+	}
+}
+
+func TestWSPublicBaseURLOrigin(t *testing.T) {
+	_, _, _, h, eventID, _ := newWSEnvWithCfg(t, config.Config{AppEnv: "development", PublicBaseURL: "https://public.example"})
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard&token=screen-ws"
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, status := dialWSHeader(t, srv, path, http.Header{"Origin": []string{"https://public.example"}})
+	if conn == nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("public base url status = %d, want a successful handshake", status)
+	}
+	if msg := readWS(t, conn); msg.Type != "snapshot" || msg.Topic != "scoreboard" {
+		t.Fatalf("public base url frame = %+v", msg)
+	}
+	if _, status := dialWSHeader(t, srv, path, http.Header{"Origin": []string{"https://other.example"}}); status != http.StatusForbidden {
+		t.Fatalf("other origin status = %d, want 403", status)
+	}
+}
+
+func TestWSSnapshotErrorFrame(t *testing.T) {
+	_, _, hub, h, eventID, token := newWSEnv(t)
+	hub.SetSnapshot(func(context.Context, int64, string) (any, error) {
+		return nil, errors.New("boom: internal")
+	})
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=round"
+	conn := dialWS(t, h, path, token)
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read frame: %v", err)
+	}
+	if strings.Contains(string(raw), "boom") {
+		t.Fatalf("frame leaked the internal error: %s", raw)
+	}
+	var msg wsMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("decode frame %s: %v", raw, err)
+	}
+	if msg.Type != "error" || msg.Topic != "round" || msg.Data != "snapshot_unavailable" {
+		t.Fatalf("frame = %+v", msg)
 	}
 }
 
