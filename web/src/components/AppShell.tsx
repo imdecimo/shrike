@@ -42,6 +42,7 @@ export function Root() {
     } finally {
       setCSRFToken('')
       queryClient.setQueryData(['me'], null)
+      queryClient.removeQueries({ queryKey: ['admin-events'] })
       setLoggingOut(false)
       await navigate({ to: '/login' })
     }

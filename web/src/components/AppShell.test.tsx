@@ -64,11 +64,14 @@ function renderShell(initial = '/') {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    queryClient,
+  }
 }
 
 describe('AppShell', () => {
@@ -105,12 +108,32 @@ describe('AppShell', () => {
       events: [],
     })
 
-    renderShell()
+    const { queryClient } = renderShell()
 
     expect(await screen.findByText('alice')).toBeInTheDocument()
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith('/api/admin/events', expect.anything()),
     )
+    // 等探测查询真正落到空列表，避免在请求返回前就断言「没有管理」。
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['admin-events'])?.status).toBe('success'),
+    )
+    expect(queryClient.getQueryData(['admin-events'])).toEqual({ events: [] })
+    expect(screen.queryByRole('link', { name: '管理' })).toBeNull()
+  })
+
+  it('drops the cached event list on logout', async () => {
+    stubShellFetch({
+      me: { id: 3, username: 'judge', role: 'user' },
+      events: [{ id: 7 }],
+    })
+
+    const { queryClient } = renderShell()
+
+    expect(await screen.findByRole('link', { name: '管理' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }))
+    expect(await screen.findByText('登录页')).toBeInTheDocument()
+    expect(queryClient.getQueryData(['admin-events'])).toBeUndefined()
     expect(screen.queryByRole('link', { name: '管理' })).toBeNull()
   })
 
