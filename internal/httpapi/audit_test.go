@@ -105,12 +105,13 @@ func TestAuditFallsBackOnUnmarshalableDetail(t *testing.T) {
 }
 
 type auditEnv struct {
-	h          http.Handler
-	pool       *pgxpool.Pool
-	eventID    int64
-	adminToken string
-	refToken   string
-	playerTok  string
+	h            http.Handler
+	pool         *pgxpool.Pool
+	eventID      int64
+	otherEventID int64
+	adminToken   string
+	refToken     string
+	playerTok    string
 }
 
 func newAuditEnv(t *testing.T) auditEnv {
@@ -125,6 +126,12 @@ func newAuditEnv(t *testing.T) auditEnv {
 		`INSERT INTO events (name,screen_token,status) VALUES ('audit','screen-audit','finished') RETURNING id`,
 	).Scan(&eventID); err != nil {
 		t.Fatalf("event: %v", err)
+	}
+	var otherEventID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO events (name,screen_token,status) VALUES ('other','screen-other','finished') RETURNING id`,
+	).Scan(&otherEventID); err != nil {
+		t.Fatalf("other event: %v", err)
 	}
 	adminTok, _, adminID := newTestUserSession(t, pool, q, "boss", "platform_admin")
 	refTok, _, refID := newTestUserSession(t, pool, q, "ref", "user")
@@ -144,7 +151,16 @@ func newAuditEnv(t *testing.T) auditEnv {
 		 VALUES ($1,$2,'score.adjusted','{"points":5}','10.0.0.1')`, adminID, eventID); err != nil {
 		t.Fatalf("audit2: %v", err)
 	}
-	return auditEnv{h: h, pool: pool, eventID: eventID, adminToken: adminTok, refToken: refTok, playerTok: playerTok}
+	// A row on a different event: a dropped event_id filter would surface it.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO audit_logs (actor_user_id,event_id,action,detail,ip)
+		 VALUES ($1,$2,'event.status_changed','{}','10.0.0.2')`, adminID, otherEventID); err != nil {
+		t.Fatalf("audit other: %v", err)
+	}
+	return auditEnv{
+		h: h, pool: pool, eventID: eventID, otherEventID: otherEventID,
+		adminToken: adminTok, refToken: refTok, playerTok: playerTok,
+	}
 }
 
 func (e auditEnv) get(t *testing.T, path, token string) *httptest.ResponseRecorder {
@@ -170,7 +186,20 @@ func TestEventAuditScopedToEvent(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if len(body.Entries) != 2 {
-		t.Fatalf("entries = %+v", body.Entries)
+		summary := make([]string, 0, len(body.Entries))
+		for _, entry := range body.Entries {
+			event := "null"
+			if entry.EventID != nil {
+				event = strconv.FormatInt(*entry.EventID, 10)
+			}
+			summary = append(summary, entry.Action+"@"+event)
+		}
+		t.Fatalf("entries = %v, want 2 rows of event %d", summary, env.eventID)
+	}
+	for _, entry := range body.Entries {
+		if entry.EventID == nil || *entry.EventID != env.eventID {
+			t.Fatalf("entry %d leaked event %v, want %d", entry.ID, entry.EventID, env.eventID)
+		}
 	}
 	if body.Entries[0].ActorUsername != "boss" || body.Entries[0].Action != "score.adjusted" {
 		t.Fatalf("newest first = %+v", body.Entries[0])
@@ -196,5 +225,122 @@ func TestGlobalAuditRequiresPlatformAdmin(t *testing.T) {
 	rec = env.get(t, "/api/admin/audit", env.adminToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin global audit = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+type auditPage struct {
+	Entries      []auditEntryView `json:"entries"`
+	NextBeforeID *int64           `json:"next_before_id"`
+}
+
+func TestAuditPaginationAndFilter(t *testing.T) {
+	env := newAuditEnv(t)
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `DELETE FROM audit_logs`); err != nil {
+		t.Fatalf("clear audit: %v", err)
+	}
+	actions := []string{
+		"score.adjusted", "event.status_changed", "score.adjusted", "event.status_changed", "score.adjusted",
+	}
+	ids := make([]int64, 0, len(actions))
+	for _, action := range actions {
+		var id int64
+		if err := env.pool.QueryRow(ctx,
+			`INSERT INTO audit_logs (event_id,action,detail,ip) VALUES ($1,$2,'{}','10.0.0.1') RETURNING id`,
+			env.eventID, action).Scan(&id); err != nil {
+			t.Fatalf("seed %s: %v", action, err)
+		}
+		ids = append(ids, id)
+	}
+	if _, err := env.pool.Exec(ctx,
+		`INSERT INTO audit_logs (event_id,action,detail,ip) VALUES ($1,'other.event','{}','')`,
+		env.otherEventID); err != nil {
+		t.Fatalf("seed other event: %v", err)
+	}
+
+	base := "/api/admin/audit?event_id=" + strconv.FormatInt(env.eventID, 10)
+	fetch := func(path string) auditPage {
+		rec := env.get(t, path, env.adminToken)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var page auditPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		for _, entry := range page.Entries {
+			if entry.EventID == nil || *entry.EventID != env.eventID {
+				t.Fatalf("entry %d leaked event %v, want %d", entry.ID, entry.EventID, env.eventID)
+			}
+		}
+		return page
+	}
+	entryIDs := func(page auditPage) []int64 {
+		out := make([]int64, 0, len(page.Entries))
+		for _, entry := range page.Entries {
+			out = append(out, entry.ID)
+		}
+		return out
+	}
+	equalIDs := func(got []int64, want ...int64) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Newest first, two per page, cursor carried by next_before_id.
+	page1 := fetch(base + "&limit=2")
+	if got := entryIDs(page1); !equalIDs(got, ids[4], ids[3]) {
+		t.Fatalf("page1 ids = %v, want %v", got, []int64{ids[4], ids[3]})
+	}
+	if page1.NextBeforeID == nil || *page1.NextBeforeID != ids[3] {
+		t.Fatalf("page1 next = %v, want %d", page1.NextBeforeID, ids[3])
+	}
+
+	page2 := fetch(base + "&limit=2&before_id=" + strconv.FormatInt(*page1.NextBeforeID, 10))
+	if got := entryIDs(page2); !equalIDs(got, ids[2], ids[1]) {
+		t.Fatalf("page2 ids = %v, want %v", got, []int64{ids[2], ids[1]})
+	}
+	if page2.NextBeforeID == nil || *page2.NextBeforeID != ids[1] {
+		t.Fatalf("page2 next = %v, want %d", page2.NextBeforeID, ids[1])
+	}
+
+	// Only one row left: a partial page ends the cursor.
+	page3 := fetch(base + "&limit=2&before_id=" + strconv.FormatInt(*page2.NextBeforeID, 10))
+	if got := entryIDs(page3); !equalIDs(got, ids[0]) {
+		t.Fatalf("page3 ids = %v, want %v", got, []int64{ids[0]})
+	}
+	if page3.NextBeforeID != nil {
+		t.Fatalf("page3 next = %d, want null", *page3.NextBeforeID)
+	}
+
+	filtered := fetch(base + "&action=score.adjusted")
+	if len(filtered.Entries) != 3 {
+		t.Fatalf("filtered entries = %+v", filtered.Entries)
+	}
+	for _, entry := range filtered.Entries {
+		if entry.Action != "score.adjusted" {
+			t.Fatalf("filter leaked action %q", entry.Action)
+		}
+	}
+
+	for _, raw := range []string{"0", "201"} {
+		rec := env.get(t, base+"&limit="+raw, env.adminToken)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("limit=%s = %d, want 400", raw, rec.Code)
+		}
+		var body errorBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode limit=%s: %v", raw, err)
+		}
+		if body.Error.Code != "bad_limit" {
+			t.Fatalf("limit=%s code = %q, want bad_limit", raw, body.Error.Code)
+		}
 	}
 }

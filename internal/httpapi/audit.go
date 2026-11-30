@@ -64,6 +64,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 			Action: action, BeforeID: beforeID, RowLimit: int32(limit),
 		})
 		if err != nil {
+			h.log.Error("list audit logs failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 			return
 		}
@@ -95,6 +96,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 		EventID: eventID, Action: action, BeforeID: beforeID, RowLimit: int32(limit),
 	})
 	if err != nil {
+		h.log.Error("list audit logs failed", "event_id", eventID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
