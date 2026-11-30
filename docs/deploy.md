@@ -37,11 +37,10 @@ Compose 从 `deploy/.env` 读取变量（模板是 `deploy/.env.example`；仓�
 | `DOCKER_GID` | 宿主机 `/var/run/docker.sock` 的组 ID（`stat -c '%g' /var/run/docker.sock`），默认 `999` |
 | `PORT_RANGE_START` / `PORT_RANGE_END` | 靶机宿主端口池，默认 `20000`–`30000` |
 | `TZ` | 默认 `Asia/Shanghai` |
-| `GAMEBOX_RUNTIME` | 靶机运行时，默认 `docker`；`fake` 只用于 E2E/压测，`APP_ENV=production` 时拒绝启动 |
 
 并发与超时（都有默认值，通常不用改）：`WORKER_CONCURRENCY`（默认 4，1–32）、`GAMEBOX_CONCURRENCY`（默认 4，1–32）、`CHECK_WORKER_CONCURRENCY`（默认 16，1–64）、`SETTLE_TIMEOUT_SECONDS`（默认 60，5–600）。
 
-Compose 里固定、不从 `.env` 读取的项：`APP_ENV=production`、`HTTP_ADDR=:8080`、`CHECKER_DIR=/checkers`、`UPLOAD_DIR=/data/uploads`、`TRUST_PROXY=true`（只信任 Caddy 追加的 `X-Forwarded-For` 最右一跳）。`LOG_LEVEL` 默认 `info`，Compose 没有注入；需要调试时在 `platform.environment` 里加一行 `LOG_LEVEL: debug` 再 `up -d`。
+Compose 里固定、不从 `.env` 读取的项：`APP_ENV=production`、`HTTP_ADDR=:8080`、`CHECKER_DIR=/checkers`、`UPLOAD_DIR=/data/uploads`、`TRUST_PROXY=true`（只信任 Caddy 追加的 `X-Forwarded-For` 最右一跳）。`GAMEBOX_RUNTIME` 未在 Compose 中注入，平台默认 `docker`；`fake` 只用于 E2E/压测，`APP_ENV=production` 时拒绝启动。`LOG_LEVEL` 默认 `info`，Compose 没有注入；需要调试时在 `platform.environment` 里加一行 `LOG_LEVEL: debug` 再 `up -d`。
 
 ## 首次启动
 

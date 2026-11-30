@@ -20,7 +20,7 @@ docker run --rm -i --network host \
 
 `--network host` 只适用于 Linux；Docker Desktop（macOS/Windows）改用 `-e BASE_URL=http://host.docker.internal:18080` 并去掉 `--network host`。
 
-阈值：`http_req_duration{scenario:submit,name:submit}`（不含每 VU 首次 argon2 登录）p95 < 200ms；`ws_snapshot_ms`（WS 连接+首帧快照）p95 < 500ms；`team logged in`、`rejected as not_found/duplicate/closed/limited`、`first frame is snapshot`、`ws connected` 四个检查项的 rate 均需 > 0.99，避免样本为空时空过。阈值失败时 k6 退出码非零。
+阈值：`http_req_duration{scenario:submit,name:submit}`（不含每 VU 首次 argon2 登录）p95 < 200ms；`ws_snapshot_ms`（WS 连接+首帧快照）p95 < 500ms；`team logged in`、`rejected as not_found/duplicate/closed/limited`、`first frame is snapshot`、`ws connected` 四个检查项的 rate 均需 > 0.99；脚本保证各路径都记录样本（提交迭代总会运行 `team logged in`，WS 首帧缺失/连接异常也会记录 5 秒样本与失败检查），k6 不会因样本为空自动判失败。阈值失败时 k6 退出码非零。
 
 k6 默认每轮迭代重置 VU 的 cookie jar；脚本设置了 `noCookiesReset: true`，否则缓存的登录会话在第二轮就会失效（提交全部 401）。
 
