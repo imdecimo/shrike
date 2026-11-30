@@ -90,33 +90,34 @@ func migrationState(version, expected uint, dirty bool) error {
 
 func checkBackupDir(dir string) error {
 	if dir == "" {
-		dir = "./backups"
+		return nil
 	}
 	info, err := os.Stat(dir)
 	if err == nil {
 		if !info.IsDir() {
-			return fmt.Errorf("%s 不是目录", dir)
+			return fmt.Errorf("备份目录 %s 不是目录", dir)
 		}
-		return probeWritable(dir)
+		return probeWritable(dir, dir)
 	}
 	if !os.IsNotExist(err) {
-		return err
+		return fmt.Errorf("备份目录 %s 不可用: %w", dir, err)
 	}
 	parent := filepath.Dir(dir)
 	if _, err := os.Stat(parent); err != nil {
 		return fmt.Errorf("备份目录 %s 不存在且父目录不可用: %w", dir, err)
 	}
-	return probeWritable(parent)
+	return probeWritable(dir, parent)
 }
 
-func probeWritable(dir string) error {
+func probeWritable(target, dir string) error {
 	f, err := os.CreateTemp(dir, ".doctor-backup-*")
 	if err != nil {
-		return fmt.Errorf("%s 不可写: %w", dir, err)
+		return fmt.Errorf("备份目录 %s 不可写（探测 %s）: %w", target, dir, err)
 	}
 	name := f.Name()
 	_ = f.Close()
-	return os.Remove(name)
+	_ = os.Remove(name)
+	return nil
 }
 
 func checkDatabase(ctx context.Context, dsn string) error {

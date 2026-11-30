@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,11 +41,40 @@ func TestMigrationState(t *testing.T) {
 
 func TestBackupDirWritable(t *testing.T) {
 	dir := t.TempDir()
+	if err := checkBackupDir(""); err != nil {
+		t.Fatalf("unset BACKUP_DIR should be skipped: %v", err)
+	}
 	if err := checkBackupDir(dir); err != nil {
 		t.Fatalf("temp dir: %v", err)
 	}
+	target := filepath.Join(dir, "backups")
+	if err := checkBackupDir(target); err != nil {
+		t.Fatalf("missing dir with writable parent: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("missing dir must not be created: %v", err)
+	}
 	if err := checkBackupDir(filepath.Join(dir, "missing", "nested")); err == nil {
 		t.Fatalf("missing parent should fail")
+	}
+}
+
+func TestBackupDirUnwritable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	err := checkBackupDir(locked)
+	if err == nil {
+		t.Fatalf("read-only dir should fail")
+	}
+	if !strings.Contains(err.Error(), locked) || !strings.Contains(err.Error(), "不可写（探测") {
+		t.Fatalf("error should name path and probe: %v", err)
 	}
 }
 

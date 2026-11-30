@@ -1276,7 +1276,9 @@ git commit -m "feat: add backup script and restore guide"
 
 **Interfaces:**
 - `store.MigrationsVersion() (uint, error)`：嵌入迁移文件的最大版本号。
-- doctor 新增 `migrations`（数据库版本=嵌入版本且非 dirty）与 `backup directory`（可写）两项。
+- doctor 新增 `migrations`（数据库版本=嵌入版本且非 dirty）与 `backup directory`（设置 `BACKUP_DIR` 时可写）两项。
+
+**约束：** 备份目录检查只在 `BACKUP_DIR` 非空时执行；未设置即跳过（备份属于宿主机侧职责，进程内未配置就没有可检查的目录）。检查只校验目标目录或其父目录可写，绝不创建目录本身；错误信息同时给出配置路径与探测目录。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1315,21 +1317,50 @@ func TestMigrationState(t *testing.T) {
 
 func TestBackupDirWritable(t *testing.T) {
 	dir := t.TempDir()
+	if err := checkBackupDir(""); err != nil {
+		t.Fatalf("unset BACKUP_DIR should be skipped: %v", err)
+	}
 	if err := checkBackupDir(dir); err != nil {
 		t.Fatalf("temp dir: %v", err)
+	}
+	target := filepath.Join(dir, "backups")
+	if err := checkBackupDir(target); err != nil {
+		t.Fatalf("missing dir with writable parent: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("missing dir must not be created: %v", err)
 	}
 	if err := checkBackupDir(filepath.Join(dir, "missing", "nested")); err == nil {
 		t.Fatalf("missing parent should fail")
 	}
 }
+
+func TestBackupDirUnwritable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	err := checkBackupDir(locked)
+	if err == nil {
+		t.Fatalf("read-only dir should fail")
+	}
+	if !strings.Contains(err.Error(), locked) || !strings.Contains(err.Error(), "不可写（探测") {
+		t.Fatalf("error should name path and probe: %v", err)
+	}
+}
 ```
 
-（`filepath` import 加进 doctor_test.go。）
+（`os`、`path/filepath`、`strings` import 加进 doctor_test.go。）
 
 - [ ] **Step 2: 运行测试确认失败**
 
 ```bash
-go test ./internal/store ./internal/doctor -run 'TestMigrationsVersion|TestMigrationState|TestBackupDirWritable' -v
+go test ./internal/store ./internal/doctor -run 'TestMigrationsVersion|TestMigrationState|TestBackupDir' -v
 ```
 
 Expected: FAIL（`undefined: MigrationsVersion`、`migrationState`、`checkBackupDir`）。
@@ -1426,37 +1457,38 @@ func migrationState(version, expected uint, dirty bool) error {
 
 func checkBackupDir(dir string) error {
 	if dir == "" {
-		dir = "./backups"
+		return nil
 	}
 	info, err := os.Stat(dir)
 	if err == nil {
 		if !info.IsDir() {
-			return fmt.Errorf("%s 不是目录", dir)
+			return fmt.Errorf("备份目录 %s 不是目录", dir)
 		}
-		return probeWritable(dir)
+		return probeWritable(dir, dir)
 	}
 	if !os.IsNotExist(err) {
-		return err
+		return fmt.Errorf("备份目录 %s 不可用: %w", dir, err)
 	}
 	parent := filepath.Dir(dir)
 	if _, err := os.Stat(parent); err != nil {
 		return fmt.Errorf("备份目录 %s 不存在且父目录不可用: %w", dir, err)
 	}
-	return probeWritable(parent)
+	return probeWritable(dir, parent)
 }
 
-func probeWritable(dir string) error {
+func probeWritable(target, dir string) error {
 	f, err := os.CreateTemp(dir, ".doctor-backup-*")
 	if err != nil {
-		return fmt.Errorf("%s 不可写: %w", dir, err)
+		return fmt.Errorf("备份目录 %s 不可写（探测 %s）: %w", target, dir, err)
 	}
 	name := f.Name()
 	_ = f.Close()
-	return os.Remove(name)
+	_ = os.Remove(name)
+	return nil
 }
 ```
 
-（`path/filepath` import；若 `store.Open` 只返回 pool 已存在。`checkMigrations` 的 `schema_migrations` 表不存在时给出明确错误。）
+（`path/filepath` import；若 `store.Open` 只返回 pool 已存在。`checkMigrations` 的 `schema_migrations` 表不存在时给出明确错误。`BACKUP_DIR` 未设置时检查直接通过，不探测 `./backups`；目标目录缺失时只探测父目录，不创建目录。）
 
 - [ ] **Step 5: 运行测试与 doctor**
 
@@ -1466,7 +1498,7 @@ go test ./internal/store ./internal/doctor -v
 go run ./cmd/server doctor 2>&1 | tail -20
 ```
 
-Expected: 单测通过；doctor 在本地开发库上显示 `[ OK ] migrations` 与 `[ OK ] backup directory`（若开发库未启动，docker/DB 项失败属预期）。
+Expected: 单测通过；doctor 在本地开发库上显示 `[ OK ] migrations`，未设置 `BACKUP_DIR` 时 `backup directory` 也显示 `[ OK ]`（跳过）；在备份宿主机上以 `BACKUP_DIR=<备份目录>` 运行时应显示 `[ OK ] backup directory`，目录不可写时失败信息同时给出配置路径与探测目录（若开发库未启动，docker/DB 项失败属预期）。
 
 - [ ] **Step 6: 提交**
 
@@ -1671,7 +1703,7 @@ Expected: 全部通过；`gofmt -l` 为空；lint 只允许既有 warning。
 - [ ] 审计范围与分页：`TestEventAuditScopedToEvent`、`TestGlobalAuditRequiresPlatformAdmin`、`AuditPanel` 测试。
 - [ ] 导出不漏 Flag：`TestExportScoresCSV`、`TestExportSubmissionsAndAuditDoNotLeakFlags`、`ExportButtons` 测试。
 - [ ] 备份脚本：`bash -n`、`--dry-run` 不落盘；恢复演练计数一致。
-- [ ] doctor：`TestMigrationsVersion`、`TestMigrationState`、`TestBackupDirWritable`。
+- [ ] doctor：`TestMigrationsVersion`、`TestMigrationState`、`TestBackupDirWritable`、`TestBackupDirUnwritable`。
 - [ ] 文档链接：README 指向 `docs/deploy.md` 与 `docs/backup-restore.md`。
 
 - [ ] **Step 5: 提交**
