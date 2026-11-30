@@ -235,12 +235,12 @@ GET  /api/events/{id}/scores/history
 - 提交需登录且属于已批准队伍；同一队伍同一回合对同一实例只能成功一次（唯一索引兜底）。
 - 默认每队 10 次/分钟提交限流；格式错误也计入限流。
 - Flag 明文不写日志；提交日志只记录哈希/结果。
-- 审计查看、导出与备份/部署文档已在 Plan 5A 完成；反作弊异常告警、Playwright E2E、k6 压测与演练赛验收归 Plan 5B/M6。实时临时榜、WebSocket、大屏、选手端与管理端实时运维台已在 M4 实现。
+- 审计查看、导出与备份/部署文档已在 Plan 5A 完成；反作弊告警已在 Plan 5B 完成；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。实时临时榜、WebSocket、大屏、选手端与管理端实时运维台已在 M4 实现。
 
 ### 已知边界
 
 - M3 不改变 M2 的容器编排；重置/对账仍由 M2 API 提供。
-- 回合重算为同步 API；大规模赛事重算性能在 Plan 5B 压测。
+- 回合重算为同步 API；大规模赛事重算性能在 Plan 5C 压测。
 - 多实例部署不在 v1 范围；事件锁为进程内单实例锁。
 
 ## 管理端 UI（M1）
@@ -315,7 +315,7 @@ M4 在 M3 的回合与计分之上加入实时事件流和大屏：每个赛事�
 ### 运行边界（Plan 4A）
 
 - 单实例内存 hub（无 Redis）；多实例部署不在 v1 范围。
-- 选手端与运维台已在 Plan 4B 完成（见下节）；审计查看、导出与备份/部署文档已在 Plan 5A 完成，反作弊、Playwright E2E、k6 压测与演练赛验收归 Plan 5B/M6。
+- 选手端与运维台已在 Plan 4B 完成（见下节）；审计查看、导出与备份/部署文档已在 Plan 5A 完成，反作弊告警已在 Plan 5B 完成；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。
 
 ## M4 选手端与运维台（Plan 4B）
 
@@ -365,7 +365,7 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 
 ### 边界（Plan 4B）
 
-- 审计查看、导出与备份/部署文档已在 Plan 5A 完成；反作弊、Playwright E2E、k6 压测与演练赛验收归 Plan 5B/M6。备份与恢复见 [docs/backup-restore.md](docs/backup-restore.md)。
+- 审计查看、导出与备份/部署文档已在 Plan 5A 完成；反作弊告警已在 Plan 5B 完成；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。备份与恢复见 [docs/backup-restore.md](docs/backup-restore.md)。
 - 选手端自助重置只在赛事开启 `self_reset=cooldown` 时出现，其余重置仍由裁判在运维台操作；结束赛事、对账/拉起与公告写仍只属于 `admin`/`platform_admin`。
 - 单实例内存 hub，多实例部署不在 v1 范围。
 
@@ -382,7 +382,7 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
 - 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。
 - 自检：`platform doctor` 增加迁移版本检查与备份目录检查（仅在设置 BACKUP_DIR 时检查备份目录）。
-- 边界：反作弊告警、Playwright E2E、k6 压测与演练赛验收在 Plan 5B / M6。
+- 边界（5A 当时）：反作弊告警、Playwright E2E、k6 压测与演练赛验收归后续计划；其中反作弊告警已由 Plan 5B 交付（见下节）。
 
 ### M5 安全与反作弊（Plan 5B）
 

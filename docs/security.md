@@ -15,12 +15,13 @@
 ## WebSocket
 
 - 每“用户或大屏 token + 赛事”最多 5 条连接，超限返回 429 `too_many_connections`。
-- Origin 必须等于请求 Host 或 `PUBLIC_BASE_URL` 的 host。
-- 赛事无订阅者后内存状态回收；客户端重连按 `since` 得到快照。
+- Origin 校验：带 `Origin` 的请求，其 host 必须等于请求 Host（同源）或 `PUBLIC_BASE_URL` 的 host，否则返回 403 `bad_origin`；不带 `Origin` 的非浏览器客户端放行。
+- 赛事无订阅者后内存状态回收；客户端重连按 `since` 增量回放，无法回放时返回快照。
 - 快照失败只回 `snapshot_unavailable`，内部错误写服务日志。
 
 ## 已知边界
 
 - 反作弊规则是启发式告警，误报由 Staff 人工判断；不做自动封禁。
 - 共享 Flag 规则依赖“10 秒窗口内已写入的提交”，极端并发下可能迟到一次评估。
+- `volume_spike` 需要至少 3 支有提交的队伍才会评估；告警按去重键冻结首次 `detail`，后续命中不会更新计数。
 - 单实例内存 hub 与连接计数；多副本部署不在 v1 范围。
