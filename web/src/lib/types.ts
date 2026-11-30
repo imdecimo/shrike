@@ -276,7 +276,7 @@ export type AuditEntry = {
   action: string
   target_type: string
   target_id: string
-  detail: Record<string, unknown>
+  detail: Record<string, unknown> | null
   ip: string
   created_at: string
 }

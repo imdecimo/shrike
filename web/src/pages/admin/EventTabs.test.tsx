@@ -39,7 +39,7 @@ function sampleEvent(overrides: Partial<Event> = {}): Event {
 
 describe('EventTabs', () => {
   it('shows overview details and placeholder panels for every tab', () => {
-    render(<EventTabs event={sampleEvent()} />)
+    render(<EventTabs event={sampleEvent()} auditPanel={<p>审计面板</p>} />)
 
     expect(screen.getByText('校内练习赛')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true')
@@ -52,6 +52,9 @@ describe('EventTabs', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Staff' }))
     expect(screen.getByText('暂无 Staff')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: '审计' }))
+    expect(screen.getByText('审计面板')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: '概览' }))
     expect(screen.getByText('校内练习赛')).toBeInTheDocument()

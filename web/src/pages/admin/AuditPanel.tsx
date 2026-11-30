@@ -9,8 +9,20 @@ import { consoleApi } from '@/lib/console'
 import type { AuditEntry } from '@/lib/types'
 
 function detailText(entry: AuditEntry): string {
-  const raw = JSON.stringify(entry.detail ?? {})
+  if (entry.detail === null) return '—'
+  const raw = JSON.stringify(entry.detail)
   return raw.length > 80 ? `${raw.slice(0, 77)}…` : raw
+}
+
+function detailTitle(entry: AuditEntry): string | undefined {
+  return entry.detail === null ? undefined : JSON.stringify(entry.detail)
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' })
 }
 
 export function AuditPanel({ eventId }: { eventId: number }) {
@@ -38,8 +50,9 @@ export function AuditPanel({ eventId }: { eventId: number }) {
               id="audit-action"
               value={actionDraft}
               onChange={(e) => setActionDraft(e.target.value)}
-              placeholder="例如 score."
+              placeholder="例如 score.adjusted"
             />
+            <p className="text-xs text-slate-500">精确匹配动作名</p>
           </div>
           <Button
             onClick={() => {
@@ -52,7 +65,19 @@ export function AuditPanel({ eventId }: { eventId: number }) {
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {query.isError ? <p className="text-sm text-red-400">审计加载失败，请重试。</p> : null}
+        {query.isError ? (
+          <div className="space-y-3">
+            <p className="text-sm text-red-400">审计加载失败，请重试。</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void query.refetch()}
+              disabled={query.isFetching}
+            >
+              重试
+            </Button>
+          </div>
+        ) : null}
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -68,14 +93,14 @@ export function AuditPanel({ eventId }: { eventId: number }) {
             <TableBody>
               {entries.map((entry) => (
                 <TableRow key={entry.id}>
-                  <TableCell>{entry.created_at}</TableCell>
+                  <TableCell className="text-xs">{formatTime(entry.created_at)}</TableCell>
                   <TableCell>{entry.actor_username || '—'}</TableCell>
                   <TableCell className="font-mono text-xs">{entry.action}</TableCell>
                   <TableCell className="text-xs">
                     {entry.target_type}{entry.target_id ? `#${entry.target_id}` : ''}
                   </TableCell>
                   <TableCell className="text-xs">{entry.ip}</TableCell>
-                  <TableCell className="max-w-[20rem] truncate text-xs" title={JSON.stringify(entry.detail)}>
+                  <TableCell className="max-w-[20rem] truncate text-xs" title={detailTitle(entry)}>
                     {detailText(entry)}
                   </TableCell>
                 </TableRow>
@@ -83,7 +108,10 @@ export function AuditPanel({ eventId }: { eventId: number }) {
             </TableBody>
           </Table>
         </div>
-        {entries.length === 0 && !query.isLoading ? (
+        {query.isLoading && entries.length === 0 ? (
+          <p className="text-sm text-slate-500">正在加载…</p>
+        ) : null}
+        {entries.length === 0 && !query.isLoading && !query.isError ? (
           <p className="text-sm text-slate-500">没有匹配的审计记录。</p>
         ) : null}
         {next !== null ? (
