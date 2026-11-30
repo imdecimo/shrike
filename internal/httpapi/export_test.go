@@ -202,6 +202,16 @@ func TestExportAuditCSVIncludesAllRowsAscending(t *testing.T) {
 			t.Fatalf("audit csv missing action %q: %v", want, rows[1:])
 		}
 	}
+	var exportRows int
+	if err := env.pool.QueryRow(context.Background(),
+		`SELECT (detail->>'rows')::int FROM audit_logs
+		 WHERE event_id=$1 AND action='event.exported' AND detail->>'kind'='audit'
+		 ORDER BY id DESC LIMIT 1`, env.eventID).Scan(&exportRows); err != nil {
+		t.Fatalf("audit export audit row: %v", err)
+	}
+	if want := len(rows) - 1; exportRows != want {
+		t.Fatalf("audit export rows=%d, want %d (csv data rows)", exportRows, want)
+	}
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
