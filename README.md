@@ -1,6 +1,6 @@
 # Shrike
 
-现代化 AWD CTF 赛事平台（开发中，当前为 M4：大屏、选手端与管理端实时运维台）。
+现代化 AWD CTF 赛事平台。M5 运维就绪（审计/导出/备份/部署文档）已完成；反作弊、E2E 与压测归 Plan 5B。
 
 ## 环境要求
 
@@ -369,6 +369,8 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 - 选手端自助重置只在赛事开启 `self_reset=cooldown` 时出现，其余重置仍由裁判在运维台操作；结束赛事、对账/拉起与公告写仍只属于 `admin`/`platform_admin`。
 - 单实例内存 hub，多实例部署不在 v1 范围。
 
+部署、容量与升级：见 [docs/deploy.md](docs/deploy.md)；备份恢复见 [docs/backup-restore.md](docs/backup-restore.md)。
+
 ## 检查
 
 ```bash
@@ -393,6 +395,8 @@ make smoke
 ```
 
 ## 生产部署（单机 Compose）
+
+完整说明（拓扑、环境变量、TLS/域名、端口与防火墙、容量估算、升级与日志）见 [docs/deploy.md](docs/deploy.md)；下面是首次启动的最短路径。
 
 ```bash
 cp deploy/.env.example deploy/.env
