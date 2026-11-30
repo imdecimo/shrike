@@ -1,13 +1,18 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Toaster } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { api, setCSRFToken } from '@/lib/api'
 import { useMe } from '@/lib/auth'
+import { eventsApi } from '@/lib/events'
 
 const navLinkClass =
   'text-slate-300 transition-colors hover:text-cyan-300 data-[status=active]:text-cyan-300'
+
+function isSection(pathname: string, section: string): boolean {
+  return pathname === section || pathname.startsWith(`${section}/`)
+}
 
 export function Root() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -15,6 +20,18 @@ export function Root() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [loggingOut, setLoggingOut] = useState(false)
+
+  const isPlatformAdmin = me.data?.user.role === 'platform_admin'
+  const isAdminSection = isSection(pathname, '/admin')
+  const isScreenSection = isSection(pathname, '/screen')
+  const eventsQuery = useQuery({
+    queryKey: ['admin-events'],
+    queryFn: eventsApi.list,
+    // 平台管理员直接看角色；普通用户只在可能管理赛事时探测一次列表（选手端为空）。
+    enabled: !!me.data && !isPlatformAdmin && !isAdminSection && !isScreenSection,
+    retry: false,
+  })
+  const showAdminLink = isPlatformAdmin || (eventsQuery.data?.events.length ?? 0) > 0
 
   async function logout() {
     setLoggingOut(true)
@@ -25,42 +42,32 @@ export function Root() {
     } finally {
       setCSRFToken('')
       queryClient.setQueryData(['me'], null)
+      queryClient.removeQueries({ queryKey: ['admin-events'] })
       setLoggingOut(false)
       await navigate({ to: '/login' })
     }
   }
 
-  if (pathname.startsWith('/screen')) {
+  if (isScreenSection) {
     return <Outlet />
   }
   return (
     <div className="min-h-full">
       <header className="border-b border-white/10 px-6 py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-8">
-          <Link to="/admin" className="text-lg font-semibold tracking-wide text-cyan-300">
+          <Link to="/" className="text-lg font-semibold tracking-wide text-cyan-300">
             Shrike
           </Link>
           <nav className="flex items-center gap-5 text-sm">
-            <Link to="/admin" activeOptions={{ exact: true }} className={navLinkClass}>
-              控制台
-            </Link>
-            <Link to="/admin/events" className={navLinkClass}>
-              赛事
-            </Link>
-            {me.data?.user.role === 'platform_admin' ? (
-              <Link to="/admin/users" className={navLinkClass}>
-                用户
+            {isAdminSection ? (
+              <Link to="/play" className={navLinkClass}>
+                选手视图
+              </Link>
+            ) : me.data && showAdminLink ? (
+              <Link to="/admin" className={navLinkClass}>
+                管理
               </Link>
             ) : null}
-            <Link to="/play" className={navLinkClass}>
-              我的比赛
-            </Link>
-            <Link to="/play/team" className={navLinkClass}>
-              我的队伍
-            </Link>
-            <Link to="/play/scoreboard" className={navLinkClass}>
-              实时榜单
-            </Link>
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm text-slate-400">
             {me.data ? (

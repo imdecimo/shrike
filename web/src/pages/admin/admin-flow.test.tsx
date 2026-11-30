@@ -1,17 +1,23 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  Navigate,
   Outlet,
   RouterProvider,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
+  useParams,
 } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventLayout } from '@/components/admin/EventLayout'
 import type { Event, Target, Team } from '@/lib/types'
-import { EventDetailPage } from './EventDetailPage'
+import { EventOverviewPage } from './EventOverviewPage'
+import { EventTargetsPage } from './EventTargetsPage'
+import { EventTeamsPage } from './EventTeamsPage'
 import { EventsPage } from './EventsPage'
+import { PlatformOverviewPage } from './PlatformOverviewPage'
 
 afterEach(() => {
   cleanup()
@@ -200,20 +206,77 @@ function stubBackend(): { fetchMock: ReturnType<typeof vi.fn>; backend: FakeBack
   return { fetchMock, backend }
 }
 
+function EventIndexRedirect() {
+  const { eventId } = useParams({ from: '/admin/events/$eventId' })
+  return <Navigate to="/admin/events/$eventId/overview" params={{ eventId }} replace />
+}
+
 function renderAdminFlow() {
   const rootRoute = createRootRoute({ component: Outlet })
-  const listRoute = createRoute({
+  const adminRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: '/admin/events',
+    path: '/admin',
+    component: Outlet,
+  })
+  const platformRoute = createRoute({
+    getParentRoute: () => adminRoute,
+    path: '/',
+    component: PlatformOverviewPage,
+  })
+  const listRoute = createRoute({
+    getParentRoute: () => adminRoute,
+    path: '/events',
     component: EventsPage,
   })
-  const detailRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/admin/events/$eventId',
-    component: EventDetailPage,
+  const layoutRoute = createRoute({
+    getParentRoute: () => adminRoute,
+    path: '/events/$eventId',
+    component: EventLayout,
   })
+  const indexRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/',
+    component: EventIndexRedirect,
+  })
+  const overviewRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/overview',
+    component: EventOverviewPage,
+  })
+  const targetsRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/targets',
+    component: EventTargetsPage,
+  })
+  const teamsRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/teams',
+    component: EventTeamsPage,
+  })
+  const stubRoute = (path: string, title: string) =>
+    createRoute({
+      getParentRoute: () => layoutRoute,
+      path,
+      component: () => <p>{title}</p>,
+    })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([listRoute, detailRoute]),
+    routeTree: rootRoute.addChildren([
+      adminRoute.addChildren([
+        platformRoute,
+        listRoute,
+        layoutRoute.addChildren([
+          indexRoute,
+          overviewRoute,
+          targetsRoute,
+          teamsRoute,
+          stubRoute('/staff', 'Staff 页'),
+          stubRoute('/ops', '运维台页'),
+          stubRoute('/audit', '审计页'),
+          stubRoute('/export', '导出页'),
+          stubRoute('/settings', '设置页'),
+        ]),
+      ]),
+    ]),
     history: createMemoryHistory({ initialEntries: ['/admin/events'] }),
     scrollRestoration: false,
   })
@@ -221,15 +284,18 @@ function renderAdminFlow() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    router,
+  }
 }
 
-function selectRoster(csv: string) {
-  const input = screen.getByLabelText('导入队伍 CSV')
+async function selectRoster(csv: string) {
+  const input = await screen.findByLabelText('导入队伍 CSV')
   const file = new File([csv], 'roster.csv', { type: 'text/csv' })
   fireEvent.change(input, { target: { files: [file] } })
   return file
@@ -241,16 +307,18 @@ describe('admin flow', () => {
     backend.targets = [sampleTarget()]
     const download = mockDownload()
 
-    renderAdminFlow()
+    const { router } = renderAdminFlow()
 
-    // 1. 列表空态 → 打开创建表单 → 提交 → 进入详情。
+    // 1. 列表空态 → 打开创建表单 → 提交 → 进入赛事工作区概览。
     expect(await screen.findByText('还没有赛事。')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: '新建赛事' }))
     fireEvent.change(screen.getByLabelText('赛事名称'), { target: { value: '集成赛' } })
     fireEvent.click(screen.getByRole('button', { name: '创建赛事' }))
 
     expect(await screen.findByRole('heading', { name: '集成赛' })).toBeInTheDocument()
-    expect(await screen.findByLabelText('赛事名称')).toHaveValue('集成赛')
+    expect(screen.getByText(/赛事 #1/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '题目·靶机' })).toBeInTheDocument()
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/events/1/overview'))
     expect(backend.createdPayloads).toHaveLength(1)
     expect(backend.createdPayloads[0]).toMatchObject({
       name: '集成赛',
@@ -264,7 +332,7 @@ describe('admin flow', () => {
     )
     expect(createCall).toBeTruthy()
 
-    // 2. 概览页“运行预检”展示逐项报告，不改变赛事状态。
+    // 2. 赛事头部“运行预检”展示逐项报告，不改变赛事状态。
     fireEvent.click(screen.getByRole('button', { name: '运行预检' }))
 
     expect(await screen.findByText('全部通过')).toBeInTheDocument()
@@ -273,14 +341,14 @@ describe('admin flow', () => {
     expect(screen.getByText('2 支队伍')).toBeInTheDocument()
     expect(screen.getByText('草稿')).toBeInTheDocument()
 
-    // 3. 靶机页展示已配置的 builtin_http 靶机。
-    fireEvent.click(screen.getByRole('tab', { name: '靶机' }))
+    // 3. 题目·靶机页展示已配置的 builtin_http 靶机。
+    fireEvent.click(screen.getByRole('link', { name: '题目·靶机' }))
     expect(await screen.findByText('nginx:1.27')).toBeInTheDocument()
     expect(screen.getByText('内置 HTTP')).toBeInTheDocument()
 
-    // 4. 队伍页导入 CSV → 凭据下载 → 列表刷新。
-    fireEvent.click(screen.getByRole('tab', { name: '队伍' }))
-    selectRoster(rosterCsv)
+    // 4. 参赛队伍页导入 CSV → 凭据下载 → 列表刷新。
+    fireEvent.click(screen.getByRole('link', { name: '参赛队伍' }))
+    await selectRoster(rosterCsv)
 
     expect(await screen.findByText(/凭据文件已下载/)).toBeInTheDocument()
     expect(await screen.findByText('Blue Team')).toBeInTheDocument()

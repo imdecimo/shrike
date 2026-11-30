@@ -1,7 +1,7 @@
 # Shrike 管理端信息架构重构设计
 
 日期：2026-12-01
-状态：已确认设计，待实现
+状态：已实现
 
 ## 背景
 
@@ -107,7 +107,7 @@
 2. 赛事侧栏：八个入口均可达；`/admin/events/:id` 与 `/live` 正确重定向。
 3. 角色：Staff 在设置页只读；普通选手访问 `/admin` 被引导到选手端或登录页。
 4. 登录跳转：平台管理员 → `/admin`，选手 → `/play`。
-5. 现有 Panel 测试保留；更新 `EventDetailPage`、`admin-flow` 测试以匹配新布局。
+5. 现有 Panel 测试保留；删除旧的 `EventDetailPage` 测试，把仍有效的断言迁移到 `EventLayout` 测试（含设置页路由）与 `admin-flow` 测试，后者改用嵌套路由。
 6. `pnpm -C web test`、`pnpm -C web build`、`pnpm -C web lint` 全绿。
 7. 部署到现有环境后手工核对：平台侧栏、赛事侧栏、选手端导航、旧链接重定向。
 

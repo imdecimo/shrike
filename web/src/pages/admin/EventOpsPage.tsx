@@ -1,12 +1,11 @@
 import { useEffect, useReducer, useRef } from 'react'
-import { useParams } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useEventContext } from '@/components/admin/EventContext'
 import { consoleApi } from '@/lib/console'
 import { eventsApi } from '@/lib/events'
-import { useEventRole } from '@/lib/eventRole'
 import { connectRealtime, wsURL } from '@/lib/realtime'
 import { teamsApi } from '@/lib/teams'
 import type { EventAction, EventStatus, GameboxView, RealtimeTopic } from '@/lib/types'
@@ -39,35 +38,26 @@ function mutationError(error: unknown): string | null {
   return error instanceof Error ? error.message : '操作失败'
 }
 
-export function EventLivePage() {
-  const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
-  const id = Number(eventId)
-  const role = useEventRole(id)
-  const canOperate = role.role !== 'none'
-  const canAdmin = role.role === 'platform_admin' || role.role === 'admin'
+export function EventOpsPage() {
+  const { event, role, roleLoading } = useEventContext()
+  const id = event.id
+  const canOperate = role !== 'none'
+  const canAdmin = role === 'platform_admin' || role === 'admin'
   const [state, dispatch] = useReducer(applyMessage, initialScreenState)
 
   const overview = useQuery({
     queryKey: ['console-overview', id],
     queryFn: () => consoleApi.overview(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    enabled: !roleLoading && role !== 'none',
     refetchInterval: 5000,
     retry: false,
   })
 
   const queryClient = useQueryClient()
-  // Fallback for the header and round operations when the overview poll fails:
-  // the matrix and rounds stay usable without it.
-  const eventQuery = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => eventsApi.get(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
-    retry: false,
-  })
   const boxesQuery = useQuery({
     queryKey: ['console-gameboxes', id],
     queryFn: () => consoleApi.gameboxes(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    enabled: !roleLoading && role !== 'none',
     refetchInterval: 10_000,
     retry: false,
   })
@@ -84,14 +74,14 @@ export function EventLivePage() {
   const roundsQuery = useQuery({
     queryKey: ['console-rounds', id],
     queryFn: () => consoleApi.rounds(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    enabled: !roleLoading && role !== 'none',
     refetchInterval: 10_000,
     retry: false,
   })
   const teamsQuery = useQuery({
     queryKey: ['teams', id],
     queryFn: () => teamsApi.list(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    enabled: !roleLoading && role !== 'none',
     retry: false,
   })
   const focusedRound = (() => {
@@ -104,7 +94,7 @@ export function EventLivePage() {
   const adjustmentsQuery = useQuery({
     queryKey: ['console-adjustments', id, focusedSeq],
     queryFn: () => consoleApi.adjustments(id, focusedSeq),
-    enabled: id > 0 && focusedSeq > 0,
+    enabled: focusedSeq > 0,
     retry: false,
   })
 
@@ -141,7 +131,7 @@ export function EventLivePage() {
   const bulletinsQuery = useQuery({
     queryKey: ['console-bulletins', id],
     queryFn: () => consoleApi.bulletins(id),
-    enabled: id > 0 && !role.isLoading && role.role !== 'none',
+    enabled: !roleLoading && role !== 'none',
     retry: false,
   })
   const refreshBulletins = async () => {
@@ -181,24 +171,24 @@ export function EventLivePage() {
     const roundID = state.round.round?.id ?? 0
     if (previousRoundID.current === roundID) return
     previousRoundID.current = roundID
-    if (id <= 0 || role.role === 'none') return
+    if (role === 'none') return
     void queryClient.invalidateQueries({ queryKey: ['console-rounds', id] })
     void queryClient.invalidateQueries({ queryKey: ['console-adjustments', id] })
-  }, [id, queryClient, role.role, state.round.round?.id])
+  }, [id, queryClient, role, state.round.round?.id])
 
   useEffect(() => {
-    if (id <= 0 || role.isLoading || role.role === 'none') return
+    if (roleLoading || role === 'none') return
     const client = connectRealtime({
       url: wsURL(id, staffTopics),
       onMessage: (msg) => dispatch(msg),
     })
     return () => client.close()
-  }, [id, role.isLoading, role.role])
+  }, [id, roleLoading, role])
 
-  if (role.isLoading) {
+  if (roleLoading) {
     return <p className="text-slate-400">正在确认权限…</p>
   }
-  if (role.role === 'none') {
+  if (role === 'none') {
     return (
       <section className="space-y-3">
         <h1 className="text-2xl font-semibold">无权访问</h1>
@@ -208,7 +198,8 @@ export function EventLivePage() {
   }
 
   const data = overview.data?.overview
-  const eventStatus = data?.event_status ?? eventQuery.data?.status
+  // 总览轮询失败时，回合操作仍按布局加载到的赛事状态工作。
+  const eventStatus = data?.event_status ?? event.status
   const canRecompute = eventStatus === 'paused' || eventStatus === 'finished'
   // The matrix is the union of the HTTP snapshot and the live socket: a box
   // known only from the socket still gets a cell instead of vanishing.
@@ -241,11 +232,11 @@ export function EventLivePage() {
           <p className="mt-1 text-sm text-slate-400">
             赛事 #{id}
             {eventStatus ? ` · ${eventStatusLabel(eventStatus)}` : ''}
-            {role.role === 'referee' ? ' · 裁判' : canAdmin ? ' · 管理员' : ''}
+            {role === 'referee' ? ' · 裁判' : canAdmin ? ' · 管理员' : ''}
           </p>
         </div>
         {canOperate ? (
-          <Badge variant="warning">{role.role === 'referee' ? '裁判' : '管理员'}</Badge>
+          <Badge variant="warning">{role === 'referee' ? '裁判' : '管理员'}</Badge>
         ) : null}
       </header>
 

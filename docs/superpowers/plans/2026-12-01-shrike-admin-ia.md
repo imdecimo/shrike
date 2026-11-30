@@ -548,10 +548,36 @@ git commit -m "feat: split event workspace into sections"
 
 - [ ] **Step 1: 写选手导航与角色入口测试**
 
-`PlayerLayout.test.tsx` 断言三个链接；`AppShell.test.tsx` 增加：
+`PlayerLayout.test.tsx`：
 
 ```tsx
-it('hides admin links from players', async () => {
+import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { PlayerLayout } from './PlayerLayout'
+
+afterEach(cleanup)
+
+it('shows only player entries', async () => {
+  const rootRoute = createRootRoute({ component: PlayerLayout })
+  const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => <p>比赛页</p> })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    scrollRestoration: false,
+  })
+  render(<RouterProvider router={router} />)
+  for (const label of ['比赛', '我的队伍', '实时榜单']) {
+    expect(await screen.findByRole('link', { name: label })).toBeInTheDocument()
+  }
+  expect(screen.queryByRole('link', { name: '用户' })).toBeNull()
+})
+```
+
+`AppShell.test.tsx` 增加（`renderShell` 只渲染根布局的顶部栏，选手导航在 `PlayerLayout`，所以这里只断言没有管理入口）：
+
+```tsx
+it('hides the admin link from players', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url === '/api/auth/me') return jsonResponse({ user: { id: 2, username: 'alice', role: 'user' }, csrf_token: 'c' })
@@ -559,7 +585,7 @@ it('hides admin links from players', async () => {
     return new Response('not found', { status: 404 })
   }))
   renderShell()
-  expect(await screen.findByRole('link', { name: '比赛' })).toBeInTheDocument()
+  expect(await screen.findByText('alice')).toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '管理' })).toBeNull()
 })
 ```

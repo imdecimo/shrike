@@ -249,20 +249,23 @@ GET  /api/events/{id}/scores/history
 
 前端代码在 `web/`（React 19 + TanStack Router/Query + Tailwind），`pnpm -C web build` 的产物输出到 `internal/webui/dist` 并由 Go 服务内嵌：开发时用 Vite（`make web`，默认代理 `:8080`），生产/验收时直接访问平台端口即可，无需单独部署前端。
 
+管理端分为平台区与赛事区：平台区 `/admin`（概览、赛事、用户、审计），赛事区 `/admin/events/:id/{overview,targets,teams,staff,ops,audit,export,settings}`；选手端 `/play` 只保留比赛、我的队伍、实时榜单。旧 `/admin/events/:id/live` 会重定向到 `/ops`。
+
 ### 路由
 
 | 路由 | 说明 |
 |---|---|
 | `/setup` | 首次初始化：用 `ADMIN_BOOTSTRAP_TOKEN` 创建第一个平台管理员 |
 | `/login` | 登录；已有会话时会自动带上 CSRF 令牌 |
-| `/admin` | 控制台入口，链接到赛事管理 |
+| `/admin` | 平台概览；平台侧栏提供概览、赛事、用户、审计四项 |
 | `/admin/events` | 赛事列表；平台管理员可内联创建，其他 Staff 只看到自己参与的赛事与只读提示 |
-| `/admin/events/{id}` | 赛事详情：概览 / 靶机 / 队伍 / Staff 四个 tab |
+| `/admin/events/{id}` | 重定向到 `/admin/events/{id}/overview` |
+| `/admin/events/{id}/{overview,targets,teams,staff,ops,audit,export,settings}` | 赛事工作区子页面，由赛事侧栏切换 |
 
 ### 能力
 
 - **赛事列表**：状态、报名模式、回合时长与开始时间；只有平台管理员能看到“新建赛事”，其他账号看到只读提示与自己的 Staff 赛事；创建成功后直接进入详情，后端字段错误逐项显示。
-- **概览**：状态徽章与当前允许的生命周期动作（仅平台管理员或该赛事 admin 可见）；`运行预检` 只读展示逐项报告（不改变状态），`运行预检并进入预检态` 失败时保留 `checks` 报告；设置表单仅在 `draft` 且当前账号有管理权限时可编辑，其余情况只读。
+- **赛事头部与概览**：工作区头部显示赛事名、状态徽章、导出、删除与当前允许的生命周期动作（仅平台管理员或该赛事 admin 可见）；`运行预检` 只读展示逐项报告（不改变状态），`运行预检并进入预检态` 失败时保留 `checks` 报告。概览页展示报名模式、时间与计分摘要；设置页表单仅在 `draft` 且当前账号有管理权限时可编辑，其余情况只读。
 - **靶机**：仅 `draft` 且有管理权限可新增/编辑/删除；支持 `script` 与 `builtin_http` Checker，环境变量与 `checker_config` 在提交前做 JSON 校验，后端字段错误逐项显示；无权限或非草稿状态隐藏编辑入口并显示只读提示，权限收紧后已打开的编辑器会自动关闭。
 - **队伍**：有管理权限时 `draft` / `registration` 可导入 CSV，`registration` 可通过/拒绝待审核队伍；导入成功自动下载 `credentials.csv`，下载失败会提示“队伍已导入，但凭据文件下载失败”并提供“重新下载凭据”按钮；导入失败显示后端返回的行号与字段错误；裁判或其他状态只读。
 - **Staff**：平台管理员按已注册用户名添加/删除 event `admin` 或 `referee`，列表显示角色；其他账号只读。
@@ -272,7 +275,7 @@ GET  /api/events/{id}/scores/history
 
 - **平台管理员**：创建/删除赛事、管理 Staff，并拥有全部赛事的管理权限。
 - **赛事 admin**（Staff 角色 `admin`）：管理该赛事的设置、靶机、队伍、CSV 导入、预检与生命周期；不能创建或删除赛事，也不能增删 Staff。
-- **赛事 referee**（Staff 角色 `referee`）：运维/裁判角色。可查看赛事详情、设置、靶机、队伍与 Staff 列表；详情页的配置编辑仍为只读，运维操作集中在 `/admin/events/:id/live`：暂停/恢复赛事、重置实例、加减分、重算回合、查看公告。结束赛事、对账/拉起实例与公告写仅限 `admin`/`platform_admin`。
+- **赛事 referee**（Staff 角色 `referee`）：运维/裁判角色。可查看赛事详情、设置、靶机、队伍与 Staff 列表；工作区的配置编辑仍为只读，运维操作集中在 `/admin/events/:id/ops`：暂停/恢复赛事、重置实例、加减分、重算回合、查看公告。结束赛事、对账/拉起实例与公告写仅限 `admin`/`platform_admin`。
 - 非 Staff 访问详情显示“无权访问”；赛事不存在时显示“赛事不存在”。赛事列表按后端返回，非平台管理员只看到自己作为 Staff 参与的赛事。
 
 ### CSV 导入与凭据
@@ -338,7 +341,7 @@ Plan 4B 在 4A 的实时 hub 之上补齐浏览器端闭环：选手不再需要
 
 ### 运维台
 
-- `/admin/events/:id/live`：该赛事 Staff 专用（平台管理员、`admin`、`referee`）。赛事详情页顶部提供“进入实时运维台”入口。
+- `/admin/events/:id/ops`：该赛事 Staff 专用（平台管理员、`admin`、`referee`）。赛事工作区头部提供“进入实时运维台”入口；旧 `/admin/events/:id/live` 重定向到这里。
 - 页面包含总览卡片（靶机/检查/提交计数）、实例矩阵（实时状态、检查结论、重置按钮）、回合时钟、实时排名、回合操作（暂停/恢复/结束、重算、加减分与回显）、公告面板与攻击动态。
 - 操作后自动刷新相关查询：重置/对账/拉起刷新实例矩阵与总览；暂停/恢复/重算/加减分刷新回合、调整记录与总览；回合切换时也通过 WebSocket 触发刷新。
 - 对已结算回合加减分会提示“需要重算”，赛事处于 `paused`/`finished` 时可直接触发重算；可对指定回合并向后级联重算已结算回合，运维台默认从最早的已结算回合开始。
@@ -379,7 +382,7 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 
 ### M5 验收记录（Plan 5A）
 
-- 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事详情「审计」页签。
+- 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事工作区「审计」页与平台「审计」页。
 - 审计复盘步骤见 [docs/audit-replay.md](docs/audit-replay.md)。
 - 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
 - 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。

@@ -1,25 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Badge, type BadgeVariant } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ApiError } from '@/lib/api'
-import { useEventRole } from '@/lib/eventRole'
 import { eventsApi } from '@/lib/events'
 import type {
   EventAction,
   EventStatus,
   PreflightReport as PreflightReportData,
 } from '@/lib/types'
-import { AuditPanel } from './AuditPanel'
-import { EventSettings } from './EventSettings'
-import { EventTabs } from './EventTabs'
-import { ExportButtons } from './ExportButtons'
-import { PreflightReport } from './PreflightReport'
-import { StaffPanel } from './StaffPanel'
-import { TargetsPanel } from './TargetsPanel'
-import { TeamsPanel } from './TeamsPanel'
+import { ExportButtons } from '@/pages/admin/ExportButtons'
+import { PreflightReport } from '@/pages/admin/PreflightReport'
+import { useEventContext } from './EventContext'
 
 const statusMeta: Record<EventStatus, { label: string; variant: BadgeVariant }> = {
   draft: { label: '草稿', variant: 'muted' },
@@ -81,7 +75,7 @@ function reportFromError(error: unknown): PreflightReportData | undefined {
   return undefined
 }
 
-function BackToList() {
+export function EventBackLink() {
   return (
     <Link to="/admin/events" className="text-sm text-cyan-300 hover:underline">
       ← 返回赛事列表
@@ -89,20 +83,9 @@ function BackToList() {
   )
 }
 
-function EventNotFound() {
-  return (
-    <section className="space-y-4">
-      <BackToList />
-      <h1 className="text-2xl font-semibold">赛事不存在</h1>
-      <p className="text-sm text-slate-400">该赛事可能已被删除，或链接地址有误。</p>
-    </section>
-  )
-}
-
-export function EventDetailPage() {
-  const { eventId } = useParams({ from: '/admin/events/$eventId' })
-  const id = Number(eventId)
-  const validId = Number.isInteger(id) && id > 0
+export function EventHeader() {
+  const { event, role, roleLoading, canWrite, canManageStaff } = useEventContext()
+  const id = event.id
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [lifecycle, setLifecycle] = useState<{
@@ -114,22 +97,10 @@ export function EventDetailPage() {
     eventId: id,
     error: null,
   })
-  // 详情路由在同一组件内切换赛事时状态不会卸载，按 event.id 丢弃上一场赛事的报告与错误。
+  // 布局在同一路由内切换赛事时不会卸载，按 event.id 丢弃上一场赛事的报告与错误。
   const report = lifecycle.eventId === id ? lifecycle.report : undefined
   const actionError = lifecycle.eventId === id ? lifecycle.error : null
   const deleteError = deleteState.eventId === id ? deleteState.error : null
-
-  const eventQuery = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => eventsApi.get(id),
-    enabled: validId,
-    retry: false,
-  })
-
-  const { role, isLoading: roleLoading } = useEventRole(id)
-  const canManageEvent = role === 'platform_admin' || role === 'admin'
-  const canWrite = canManageEvent && !roleLoading
-  const canManageStaff = role === 'platform_admin' && !roleLoading
 
   const transitionEvent = useMutation({
     mutationFn: (action: EventAction) => eventsApi.transition(id, action),
@@ -175,60 +146,15 @@ export function EventDetailPage() {
     },
   })
 
-  if (!validId) {
-    return <EventNotFound />
-  }
-
-  if (eventQuery.isLoading) {
-    return (
-      <section className="space-y-4">
-        <BackToList />
-        <h1 className="text-2xl font-semibold">赛事详情</h1>
-        <p className="text-sm text-slate-400">正在加载赛事…</p>
-        <div className="h-10 animate-pulse rounded-lg bg-white/5" />
-        <div className="h-32 animate-pulse rounded-lg bg-white/5" />
-      </section>
-    )
-  }
-
-  if (eventQuery.isError) {
-    const error = eventQuery.error
-    if (error instanceof ApiError && error.status === 404) {
-      return <EventNotFound />
-    }
-    if (error instanceof ApiError && error.status === 403) {
-      return (
-        <section className="space-y-4">
-          <BackToList />
-          <h1 className="text-2xl font-semibold">无权访问</h1>
-          <p className="text-sm text-red-400">
-            没有权限管理该赛事，请确认当前账号是平台管理员或该赛事的 Staff。
-          </p>
-        </section>
-      )
-    }
-    return (
-      <section className="space-y-4">
-        <BackToList />
-        <h1 className="text-2xl font-semibold">赛事详情</h1>
-        <div className="rounded-xl border border-red-400/20 bg-red-400/5 p-4">
-          <p className="text-sm text-red-400">{errorMessage(error)}</p>
-        </div>
-        <Button variant="outline" onClick={() => void eventQuery.refetch()}>
-          重试
-        </Button>
-      </section>
-    )
-  }
-
-  const event = eventQuery.data
-  if (!event) return <EventNotFound />
-
   const status = statusMetaFor(event.status)
   const actions = actionsByStatus[event.status] ?? []
   const deletable = (event.status === 'draft' || event.status === 'archived') && canManageStaff
-  const canEditSettings = canManageEvent && event.status === 'draft'
   const mutating = transitionEvent.isPending || preflightEvent.isPending
+
+  const handleTransition = (action: EventAction) => {
+    if (action === 'finish' && !window.confirm('确定结束比赛吗？')) return
+    transitionEvent.mutate(action)
+  }
 
   const handleDelete = () => {
     const confirmed = window.confirm(
@@ -240,42 +166,40 @@ export function EventDetailPage() {
   }
 
   return (
-    <section className="space-y-6">
-      <div className="space-y-4">
-        <BackToList />
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold">{event.name}</h1>
-              <Badge variant={status.variant}>{status.label}</Badge>
-              <Link
-                to="/admin/events/$eventId/live"
-                params={{ eventId: String(event.id) }}
-                className="text-sm text-cyan-300 hover:underline"
-              >
-                进入实时运维台 →
-              </Link>
-              <ExportButtons eventId={event.id} />
-            </div>
-            <p className="text-sm text-slate-400">
-              赛事 #{event.id} · 创建于{' '}
-              {new Date(event.created_at).toLocaleString('zh-CN', {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
-            </p>
-            {deleteError ? <p className="text-sm text-red-400">{deleteError}</p> : null}
-          </div>
-          {deletable ? (
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteEvent.isPending}
+    <div className="space-y-4">
+      <EventBackLink />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold">{event.name}</h1>
+            <Badge variant={status.variant}>{status.label}</Badge>
+            <Link
+              to="/admin/events/$eventId/ops"
+              params={{ eventId: String(event.id) }}
+              className="text-sm text-cyan-300 hover:underline"
             >
-              {deleteEvent.isPending ? '正在删除…' : '删除赛事'}
-            </Button>
-          ) : null}
+              进入实时运维台 →
+            </Link>
+            <ExportButtons eventId={event.id} />
+          </div>
+          <p className="text-sm text-slate-400">
+            赛事 #{event.id} · 创建于{' '}
+            {new Date(event.created_at).toLocaleString('zh-CN', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+          </p>
+          {deleteError ? <p className="text-sm text-red-400">{deleteError}</p> : null}
         </div>
+        {deletable ? (
+          <Button
+            variant="destructive"
+            onClick={handleDelete}
+            disabled={deleteEvent.isPending}
+          >
+            {deleteEvent.isPending ? '正在删除…' : '删除赛事'}
+          </Button>
+        ) : null}
       </div>
 
       {!roleLoading && role === 'referee' ? (
@@ -315,7 +239,7 @@ export function EventDetailPage() {
                     key={item.action}
                     variant={item.danger ? 'destructive' : 'outline'}
                     disabled={mutating}
-                    onClick={() => transitionEvent.mutate(item.action)}
+                    onClick={() => handleTransition(item.action)}
                   >
                     {item.label}
                   </Button>
@@ -333,39 +257,6 @@ export function EventDetailPage() {
           <PreflightReport report={report} />
         </CardContent>
       </Card>
-
-      <EventTabs
-        event={event}
-        settings={
-          <EventSettings event={event} editable={canManageEvent} loading={roleLoading} />
-        }
-        targetsPanel={
-          <TargetsPanel
-            eventId={event.id}
-            editable={canEditSettings}
-            readOnlyNotice={
-              canManageEvent
-                ? undefined
-                : roleLoading
-                  ? '正在确认当前账号权限…'
-                  : '当前为只读视图，裁判无法新增、编辑或删除靶机。'
-            }
-          />
-        }
-        teamsPanel={
-          <TeamsPanel
-            key={event.id}
-            eventId={event.id}
-            status={event.status}
-            canManage={canWrite}
-            readOnlyNotice={
-              roleLoading ? '正在确认当前账号权限…' : undefined
-            }
-          />
-        }
-        staffPanel={<StaffPanel eventId={event.id} />}
-        auditPanel={<AuditPanel eventId={event.id} />}
-      />
-    </section>
+    </div>
   )
 }

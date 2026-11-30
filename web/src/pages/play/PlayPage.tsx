@@ -181,9 +181,6 @@ export function PlayPage() {
             <Link to="/play/team" className={buttonVariants()}>
               先去创建或加入队伍
             </Link>
-            <p className="text-xs text-slate-500">
-              如果你是赛事 Staff，<Link to="/admin" className="text-cyan-300 hover:underline">请前往控制台</Link>。
-            </p>
           </CardContent>
         </Card>
       </PlayPageShell>

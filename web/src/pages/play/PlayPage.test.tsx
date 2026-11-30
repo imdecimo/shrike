@@ -49,13 +49,8 @@ function renderPage() {
     path: '/play/team',
     component: () => <p>我的队伍</p>,
   })
-  const adminRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/admin',
-    component: () => <p>控制台</p>,
-  })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([playRoute, teamRoute, adminRoute]),
+    routeTree: rootRoute.addChildren([playRoute, teamRoute]),
     history: createMemoryHistory({ initialEntries: ['/play'] }),
     scrollRestoration: false,
   })
@@ -102,11 +97,16 @@ describe('PlayPage', () => {
     expect(await screen.findByText('提交过于频繁')).toBeInTheDocument()
   })
 
-  it('points a team-less player at the team page', async () => {
+  it('points a team-less player at the team page without an admin entry', async () => {
     vi.mocked(playerApi.team).mockResolvedValue({ team: null })
     renderPage()
     expect(await screen.findByText('先去创建或加入队伍')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '请前往控制台' })).toHaveAttribute('href', '/admin')
+    expect(screen.getByRole('link', { name: '先去创建或加入队伍' })).toHaveAttribute(
+      'href',
+      '/play/team',
+    )
+    expect(screen.queryByRole('link', { name: '请前往控制台' })).toBeNull()
+    expect(screen.queryByRole('link', { name: '控制台' })).toBeNull()
   })
 
   it('shows an error and retry when the team request fails', async () => {
