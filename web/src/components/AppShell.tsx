@@ -1,11 +1,35 @@
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
+import { useState } from 'react'
 import { Toaster } from '@/components/ui/sonner'
+import { Button } from '@/components/ui/button'
+import { api, setCSRFToken } from '@/lib/api'
+import { useMe } from '@/lib/auth'
 
 const navLinkClass =
   'text-slate-300 transition-colors hover:text-cyan-300 data-[status=active]:text-cyan-300'
 
 export function Root() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const me = useMe()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [loggingOut, setLoggingOut] = useState(false)
+
+  async function logout() {
+    setLoggingOut(true)
+    try {
+      await api('/auth/logout', { method: 'POST' })
+    } catch {
+      // 会话可能已失效；本地状态照常清理。
+    } finally {
+      setCSRFToken('')
+      queryClient.setQueryData(['me'], null)
+      setLoggingOut(false)
+      await navigate({ to: '/login' })
+    }
+  }
+
   if (pathname.startsWith('/screen')) {
     return <Outlet />
   }
@@ -33,6 +57,20 @@ export function Root() {
               实时榜单
             </Link>
           </nav>
+          <div className="ml-auto flex items-center gap-3 text-sm text-slate-400">
+            {me.data ? (
+              <>
+                <span>{me.data.user.username}</span>
+                <Button variant="ghost" size="sm" onClick={() => void logout()} disabled={loggingOut}>
+                  退出登录
+                </Button>
+              </>
+            ) : (
+              <Link to="/login" className="text-cyan-300 hover:underline">
+                登录
+              </Link>
+            )}
+          </div>
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl p-6">
