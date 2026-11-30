@@ -12,9 +12,9 @@
 
 | 服务 | 作用 | 数据 |
 |---|---|---|
-| `postgres` | PostgreSQL 16（`postgres:16-alpine`），只有 `platform` 能访问 | 卷 `shrike-pg`（`/var/lib/postgresql/data`） |
+| `postgres` | PostgreSQL 16（`postgres:16-alpine`），不发布宿主机端口，只在 Compose 内部网络可达 | 卷 `shrike-pg`（`/var/lib/postgresql/data`） |
 | `platform` | Shrike 服务本身（`build: ..`，仓库根的 `Dockerfile`） | 卷 `shrike-uploads`（`/data/uploads`）；只读挂载 `../checkers` 到 `/checkers`；挂载宿主机 `/var/run/docker.sock` |
-| `caddy` | TLS 终止与反向代理，静态文件在 `deploy/Caddyfile` | 卷 `caddy-data`（证书）、`caddy-config` |
+| `caddy` | TLS 终止与反向代理，配置来自挂载的 `deploy/Caddyfile` | 卷 `caddy-data`（证书）、`caddy-config` |
 
 - 只有 `caddy` 发布端口（`80:80`、`443:443`）；`platform:8080` 与 `postgres:5432` 只在 Compose 内部网络可达。
 - 靶机容器由平台通过 `docker.sock` 直接创建，并把容器端口发布到宿主机端口池（见“端口与防火墙”），选手不经过 Caddy。
@@ -53,7 +53,8 @@ openssl rand -hex 32     # 填 ADMIN_BOOTSTRAP_TOKEN
 # 再填 PUBLIC_DOMAIN 与 PUBLIC_BASE_URL，例如 ctf.example.com 与 https://ctf.example.com
 export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)   # shell 变量优先于 deploy/.env
 docker compose -f deploy/docker-compose.yml up -d --build
-docker compose -f deploy/docker-compose.yml ps        # 等 platform 显示 (healthy)
+sleep 15                                              # 或反复执行 ps，等 platform 显示 (healthy)
+docker compose -f deploy/docker-compose.yml ps
 docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 ```
 
@@ -67,7 +68,7 @@ docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 
 `deploy/Caddyfile` 只有一个站点，地址是 `{$PUBLIC_DOMAIN:localhost}`，反代到 `platform:8080`，并用 gzip 压缩。
 
-- **域名**：把 A/AAAA 记录指向宿主机，放行 80/443 后 Caddy 自动申请并续期 Let's Encrypt 证书（HTTP-01 / TLS-ALPN）；证书存在 `caddy-data` 卷，重建容器不丢，卷丢失可重新签发。
+- **域名**：把 A/AAAA 记录指向宿主机，放行 80/443 后 Caddy 自动申请并续期公共 ACME CA 证书（HTTP-01 / TLS-ALPN）；证书存在 `caddy-data` 卷，重建容器不丢，卷丢失可重新签发。
 - **localhost**：Caddy 用内置 CA 签发本地证书，仍走 HTTPS，浏览器会提示不受信任，适合一次性演练。
 - **纯 IP**：Caddy 不会为 IP 申请证书，默认按 HTTP（80）提供服务；此时 `PUBLIC_BASE_URL` 要写成 `http://<IP>`，并清楚这意味着管理流量不加密。要在有域名的环境强制走 HTTP，需要自行在 `deploy/Caddyfile` 里把站点地址改成 `http://...`——默认配置不做这个降级。
 - Caddy 会剥掉客户端自带的 `X-Real-IP` 与 `True-Client-IP`；平台在任何配置下都不采信这两个头。
@@ -113,7 +114,7 @@ docker compose -f deploy/docker-compose.yml exec platform /platform doctor
 ## 日志
 
 - 平台用 `slog` 输出 JSON 到 stdout：`docker compose -f deploy/docker-compose.yml logs -f --tail=200 platform`；排查指定时间段用 `--since 30m`。
-- 任务与回合日志带 `event_id`、`round_id`；Flag 明文不写日志。
+- 回合相关日志带 `event_id`、`round_id`；靶机（gamebox）任务日志带 `event_id`（部分只带 `gamebox_id`）；worker 调度日志两者都没有。Flag 明文不写日志。
 - `postgres` / `caddy` 日志同样用 `logs <service>` 查看。
 - Docker 默认的 `json-file` 日志驱动没有大小上限，长赛事后可能占满磁盘。在宿主机 `/etc/docker/daemon.json` 配置 `log-opts`（如 `max-size: 100m`、`max-file: 5`）轮转，或在 Compose 里给服务加 `logging` 选项。磁盘剩余低于 500MB 时 `doctor` 的 `disk space` 项会失败。
 
@@ -160,12 +161,12 @@ CPU limit 允许超卖（突发时才争抢），内存不能——表里的内�
 | `port range` | `1024 <= START < END <= 65535` |
 | `docker` | Docker 可 `Ping`，版本 ≥ 24 |
 | `port pool` | 端口池未耗尽（按 `port_allocations` 统计） |
-| `disk space` | `UPLOAD_DIR` 所在磁盘剩余 ≥ 500MB |
-| `backup directory` | `BACKUP_DIR` 非空时检查该目录（或其父目录）可写；未设置时跳过 |
+| `disk space` | 检查上传目录所在磁盘剩余 ≥ 500MB（未配置 `UPLOAD_DIR` 时回退当前目录） |
+| `backup directory` | `BACKUP_DIR` 非空时检查该目录（或其父目录）可写；未设置时打印 `[ OK ]` 但实际跳过 |
 
 部署后与每次升级后各跑一次；平常可每天跑一次。在容器内运行就是上文的 `exec platform /platform doctor`。
 
-备份目录在宿主机上（compose 没有把 `BACKUP_DIR` 挂进容器），容器内这一项永远跳过。想在宿主机上检查它：
+备份目录在宿主机上（compose 没有把 `BACKUP_DIR` 挂进容器），容器内的 `backup directory` 一行在 `BACKUP_DIR` 未设置时会打印 `[ OK ]`，但那只是跳过，并不证明宿主机的备份路径可用。想在宿主机上检查它：
 
 ```bash
 cd /srv/shrike
@@ -179,7 +180,7 @@ BACKUP_DIR=/srv/shrike/backups make doctor   # 或用已构建的 ./bin/platform
 ```bash
 docker compose -f deploy/docker-compose.yml run --rm --no-deps \
   -v /srv/shrike/backups:/backup -e BACKUP_DIR=/backup \
-  platform /platform doctor
+  platform doctor
 ```
 
 ## 备份
