@@ -14,15 +14,43 @@ import (
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
+// safeCell neutralises spreadsheet formula injection for participant-controlled
+// text. Numbers (including negatives like -20) are left untouched so scoring
+// columns stay numeric.
+func safeCell(value string) string {
+	if value == "" {
+		return value
+	}
+	if _, err := strconv.ParseFloat(value, 64); err == nil {
+		return value
+	}
+	switch value[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + value
+	}
+	return value
+}
+
+func sanitizeCells(cells []string) []string {
+	out := make([]string, len(cells))
+	for i, cell := range cells {
+		out[i] = safeCell(cell)
+	}
+	return out
+}
+
 func writeCSV(w http.ResponseWriter, filename string, header []string, rows [][]string) {
 	var buf bytes.Buffer
 	buf.Write(utf8BOM)
 	writer := csv.NewWriter(&buf)
-	_ = writer.Write(header)
-	_ = writer.WriteAll(rows)
+	_ = writer.Write(sanitizeCells(header))
+	for _, row := range rows {
+		_ = writer.Write(sanitizeCells(row))
+	}
 	writer.Flush()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
 }
@@ -33,6 +61,9 @@ func (h *Handlers) exportScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
+		return
+	}
+	if !h.requireEventExists(w, r, id) {
 		return
 	}
 	rows, err := h.q.ListLatestSnapshots(r.Context(), id)
@@ -69,22 +100,39 @@ func (h *Handlers) exportSubmissions(w http.ResponseWriter, r *http.Request) {
 	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
+	if !h.requireEventExists(w, r, id) {
+		return
+	}
 	rows, err := h.q.ListSubmissionsForExport(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	out := make([][]string, 0, len(rows))
+	// Stream straight to the response: a big event can have far more
+	// submissions than fit comfortably in a second buffered copy.
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("submissions-%d.csv", id)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(utf8BOM)
+	writer := csv.NewWriter(w)
+	_ = writer.Write(sanitizeCells(
+		[]string{"id", "round_seq", "submitter_team", "victim_team", "target", "points", "created_at"}))
+	written := 0
 	for _, row := range rows {
-		out = append(out, []string{
+		cells := []string{
 			strconv.FormatInt(row.ID, 10), strconv.Itoa(int(row.RoundSeq)),
 			row.SubmitterTeamName, row.VictimTeamName, row.TargetName,
 			strconv.Itoa(int(row.Points)), row.CreatedAt.Time.UTC().Format(time.RFC3339),
-		})
+		}
+		if err := writer.Write(sanitizeCells(cells)); err != nil {
+			h.log.Warn("csv export write failed", "kind", "submissions", "event_id", id, "error", err)
+			break
+		}
+		written++
 	}
-	h.exportAudit(r, id, "submissions", len(out))
-	writeCSV(w, fmt.Sprintf("submissions-%d.csv", id),
-		[]string{"id", "round_seq", "submitter_team", "victim_team", "target", "points", "created_at"}, out)
+	writer.Flush()
+	h.exportAudit(r, id, "submissions", written)
 }
 
 func (h *Handlers) exportAuditCSV(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +141,9 @@ func (h *Handlers) exportAuditCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
+		return
+	}
+	if !h.requireEventExists(w, r, id) {
 		return
 	}
 	rows, err := h.q.ListEventAuditLogs(r.Context(), db.ListEventAuditLogsParams{
