@@ -7,8 +7,9 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventSettingsPage } from '@/pages/admin/EventSettingsPage'
 import { EventLayout } from './EventLayout'
 
 afterEach(() => {
@@ -17,8 +18,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
 
 const event = {
   id: 7,
@@ -40,35 +44,51 @@ const event = {
   updated_at: '2026-12-01T00:00:00Z',
 }
 
+function eventPayload(overrides: Partial<typeof event> = {}) {
+  return { ...event, ...overrides }
+}
+
+type Handler = (url: string, init?: RequestInit) => Response | undefined
+
 function stubEventApi({
+  eventBody = event,
   eventResponse,
   role = 'user',
   staffRole = 'admin',
+  handler,
 }: {
+  eventBody?: typeof event
   eventResponse?: Response
   role?: string
   staffRole?: 'admin' | 'referee'
-}) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url === '/api/auth/me') {
-        return json({ user: { id: 9, username: 'judge', role }, csrf_token: 't' })
-      }
-      if (url === '/api/admin/events/7') {
-        return eventResponse ?? json(event)
-      }
-      if (url === '/api/admin/events/7/staff') {
-        return json({ staff: [{ user_id: 9, username: 'judge', role: staffRole }] })
-      }
-      return new Response('not found', { status: 404 })
-    }),
-  )
+  handler?: Handler
+} = {}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const handled = handler?.(url, init)
+    if (handled) return handled
+    if (url === '/api/auth/me') {
+      return json({ user: { id: 9, username: 'judge', role }, csrf_token: 't' })
+    }
+    if (url === '/api/admin/events/7') {
+      return eventResponse ?? json(eventBody)
+    }
+    if (url === '/api/admin/events/7/staff') {
+      return json({ staff: [{ user_id: 9, username: 'judge', role: staffRole }] })
+    }
+    return new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
 }
 
 function renderEvent(path: string) {
   const rootRoute = createRootRoute({ component: Outlet })
+  const listRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/events',
+    component: () => <p>赛事列表页</p>,
+  })
   const layoutRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/admin/events/$eventId',
@@ -84,18 +104,40 @@ function renderEvent(path: string) {
     path: '/ops',
     component: () => <p>运维内容</p>,
   })
+  const settingsRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/settings',
+    component: EventSettingsPage,
+  })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      layoutRoute.addChildren([overviewRoute, opsRoute]),
+      listRoute,
+      layoutRoute.addChildren([overviewRoute, opsRoute, settingsRoute]),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
     scrollRestoration: false,
   })
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return {
+    ...render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    router,
+  }
+}
+
+function findCall(
+  fetchMock: ReturnType<typeof stubEventApi>,
+  url: string,
+  method: string,
+) {
+  return fetchMock.mock.calls.find(
+    ([input, init]) =>
+      String(input) === url && (init?.method ?? 'GET').toUpperCase() === method,
   )
 }
 
@@ -153,5 +195,179 @@ describe('EventLayout', () => {
     })
     renderEvent('/admin/events/7/overview')
     expect(await screen.findByRole('heading', { name: '无权访问' })).toBeInTheDocument()
+  })
+
+  it('renders the draft lifecycle actions and delete for a platform admin', async () => {
+    const fetchMock = stubEventApi({
+      eventBody: eventPayload({ status: 'draft' }),
+      role: 'platform_admin',
+    })
+    renderEvent('/admin/events/7/overview')
+
+    expect(await screen.findByRole('heading', { name: 'E2E CTF' })).toBeInTheDocument()
+    expect(screen.getByText('草稿')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '← 返回赛事列表' })).toHaveAttribute(
+      'href',
+      '/admin/events',
+    )
+    expect(screen.getByRole('button', { name: '运行预检' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '运行预检并进入预检态' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开放报名' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '归档' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '开始比赛' })).toBeNull()
+    expect(screen.getByRole('button', { name: '删除赛事' })).toBeInTheDocument()
+    // 平台管理员无需读取 Staff 列表即可判定删除权限。
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).not.toContain(
+      '/api/admin/events/7/staff',
+    )
+  })
+
+  it('hides delete from an event admin', async () => {
+    stubEventApi({ eventBody: eventPayload({ status: 'draft' }) })
+    renderEvent('/admin/events/7/overview')
+
+    expect(await screen.findByRole('button', { name: '运行预检' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除赛事' })).toBeNull()
+  })
+
+  it('deletes the event after confirmation and returns to the list', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const fetchMock = stubEventApi({
+      eventBody: eventPayload({ status: 'draft' }),
+      role: 'platform_admin',
+      handler: (url, init) =>
+        url === '/api/admin/events/7' && init?.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : undefined,
+    })
+    renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '删除赛事' }))
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('赛事列表页')).toBeInTheDocument()
+    expect(findCall(fetchMock, '/api/admin/events/7', 'DELETE')).toBeTruthy()
+  })
+
+  it('keeps the event when the deletion is cancelled', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const fetchMock = stubEventApi({
+      eventBody: eventPayload({ status: 'draft' }),
+      role: 'platform_admin',
+    })
+    renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '删除赛事' }))
+
+    expect(findCall(fetchMock, '/api/admin/events/7', 'DELETE')).toBeUndefined()
+    expect(screen.getByRole('heading', { name: 'E2E CTF' })).toBeInTheDocument()
+  })
+
+  it('renders the checks when a preflight transition fails', async () => {
+    const fetchMock = stubEventApi({
+      eventBody: eventPayload({ status: 'draft' }),
+      role: 'platform_admin',
+      handler: (url, init) =>
+        url === '/api/admin/events/7/transition' && init?.method === 'POST'
+          ? json(
+              {
+                error: { code: 'preflight_failed', message: '预检未通过，请修正后重试' },
+                checks: [{ name: 'targets', ok: false, message: '至少需要一个启用的靶机' }],
+              },
+              400,
+            )
+          : undefined,
+    })
+    renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '运行预检并进入预检态' }))
+
+    expect(await screen.findByText('预检未通过，请修正后重试')).toBeInTheDocument()
+    expect(screen.getByText('至少需要一个启用的靶机')).toBeInTheDocument()
+    expect(screen.getByText('预检未通过')).toBeInTheDocument()
+
+    const call = findCall(fetchMock, '/api/admin/events/7/transition', 'POST')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: 'preflight' })
+  })
+
+  it('drops the previous preflight report when the event changes', async () => {
+    stubEventApi({
+      role: 'platform_admin',
+      handler: (url, init) => {
+        if (url === '/api/admin/events/8' && (init?.method ?? 'GET') === 'GET') {
+          return json(eventPayload({ id: 8, name: '夏季赛' }))
+        }
+        if (url === '/api/admin/events/7/preflight' && init?.method === 'POST') {
+          return json({ ok: true, checks: [{ name: 'event', ok: true, message: 'E2E CTF' }] })
+        }
+        return undefined
+      },
+    })
+    const { router } = renderEvent('/admin/events/7/overview')
+
+    fireEvent.click(await screen.findByRole('button', { name: '运行预检' }))
+    expect(await screen.findByText('全部通过')).toBeInTheDocument()
+
+    await act(async () => {
+      await router.navigate({
+        to: '/admin/events/$eventId/overview',
+        params: { eventId: '8' },
+      })
+    })
+
+    expect(await screen.findByRole('heading', { name: '夏季赛' })).toBeInTheDocument()
+    expect(screen.queryByText('全部通过')).toBeNull()
+  })
+
+  it('locks the settings page for a non-draft event', async () => {
+    stubEventApi({ role: 'platform_admin' })
+    renderEvent('/admin/events/7/settings')
+
+    expect(await screen.findByText(/设置已锁定/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('赛事名称')).toBeNull()
+    expect(screen.queryByRole('button', { name: '删除赛事' })).toBeNull()
+  })
+
+  it('keeps the settings page read-only for a referee', async () => {
+    stubEventApi({ eventBody: eventPayload({ status: 'draft' }), staffRole: 'referee' })
+    renderEvent('/admin/events/7/settings')
+
+    expect(await screen.findByText(/裁判无法修改赛事设置/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('赛事名称')).toBeNull()
+    expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull()
+  })
+
+  it('saves settings through PATCH and refetches the event header', async () => {
+    let current = eventPayload({ status: 'draft' })
+    const fetchMock = stubEventApi({
+      role: 'platform_admin',
+      handler: (url, init) => {
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url === '/api/admin/events/7' && method === 'GET') {
+          return json(current)
+        }
+        if (url === '/api/admin/events/7' && method === 'PATCH') {
+          const body = JSON.parse(String(init?.body)) as { name: string }
+          current = { ...current, name: body.name }
+          return json(current)
+        }
+        return undefined
+      },
+    })
+    renderEvent('/admin/events/7/settings')
+
+    fireEvent.change(await screen.findByLabelText('赛事名称'), {
+      target: { value: '春季联赛改' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(await screen.findByRole('heading', { name: '春季联赛改' })).toBeInTheDocument()
+
+    const call = findCall(fetchMock, '/api/admin/events/7', 'PATCH')
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      name: '春季联赛改',
+      registration_mode: 'open_approval',
+      round_duration_seconds: 120,
+    })
   })
 })
