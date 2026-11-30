@@ -57,6 +57,11 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)}))
 	slog.SetDefault(logger)
 
+	if cfg.GameboxRuntime == "fake" && cfg.AppEnv == "production" {
+		logger.Error("GAMEBOX_RUNTIME=fake is not allowed in production")
+		os.Exit(1)
+	}
+
 	if err := store.Migrate(cfg.DatabaseURL); err != nil {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
@@ -86,19 +91,27 @@ func main() {
 	appCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	runtime, err := gamebox.NewDockerRuntime()
-	if err != nil {
-		logger.Error("docker client failed", "error", err)
-		os.Exit(1)
-	}
-	defer func() { _ = runtime.Close() }()
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
-	if err := runtime.Ping(pingCtx); err != nil {
+	var runtime gamebox.Runtime
+	var dockerRT *gamebox.DockerRuntime
+	if cfg.GameboxRuntime == "fake" {
+		logger.Warn("using fake gamebox runtime; no containers will be created")
+		runtime = gamebox.NewFake()
+	} else {
+		dockerRT, err = gamebox.NewDockerRuntime()
+		if err != nil {
+			logger.Error("docker client failed", "error", err)
+			os.Exit(1)
+		}
+		defer func() { _ = dockerRT.Close() }()
+		pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := dockerRT.Ping(pingCtx); err != nil {
+			cancelPing()
+			logger.Error("docker engine unavailable; mount /var/run/docker.sock and retry", "error", err)
+			os.Exit(1)
+		}
 		cancelPing()
-		logger.Error("docker engine unavailable; mount /var/run/docker.sock and retry", "error", err)
-		os.Exit(1)
+		runtime = dockerRT
 	}
-	cancelPing()
 
 	gameboxService := gamebox.NewService(gamebox.ServiceConfig{
 		Pool:        pool,
@@ -127,6 +140,19 @@ func main() {
 	})
 	submissionService := submission.NewService(queries, keyring)
 
+	// A fake runtime has no containers to smoke test, so preflight falls back to
+	// configuration-only checks; flag keyring and round wiring still run.
+	probe := preflight.Probe(nil)
+	if dockerRT != nil {
+		probe = preflight.DockerProbe{
+			Runtime:      dockerRT,
+			Host:         cfg.PublicHost,
+			CheckerDir:   cfg.CheckerDir,
+			CheckTimeout: 10 * time.Second,
+			PullTimeout:  5 * time.Minute,
+		}
+	}
+
 	handler := httpapi.New(httpapi.Deps{
 		Cfg:         cfg,
 		Logger:      logger,
@@ -145,13 +171,7 @@ func main() {
 			ValidateTarget: func(row db.Target) []preflight.FieldError {
 				return targetPreflightErrors(target.ValidateDB(row, cfg.CheckerDir))
 			},
-			Probe: preflight.DockerProbe{
-				Runtime:      runtime,
-				Host:         cfg.PublicHost,
-				CheckerDir:   cfg.CheckerDir,
-				CheckTimeout: 10 * time.Second,
-				PullTimeout:  5 * time.Minute,
-			},
+			Probe: probe,
 		},
 	})
 	srv := &http.Server{

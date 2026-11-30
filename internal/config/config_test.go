@@ -187,3 +187,23 @@ func TestLoadRejectsBadInput(t *testing.T) {
 		})
 	}
 }
+
+func TestGameboxRuntimeValidation(t *testing.T) {
+	env := validEnv()
+	env["GAMEBOX_RUNTIME"] = "fake"
+	setEnv(t, env)
+	cfg, err := Load()
+	if err != nil || cfg.GameboxRuntime != "fake" {
+		t.Fatalf("fake: cfg=%+v err=%v", cfg, err)
+	}
+	env["GAMEBOX_RUNTIME"] = "bogus"
+	setEnv(t, env)
+	if _, err := Load(); err == nil {
+		t.Fatalf("bogus runtime should fail")
+	}
+	env["GAMEBOX_RUNTIME"] = ""
+	setEnv(t, env)
+	if cfg, err := Load(); err != nil || cfg.GameboxRuntime != "docker" {
+		t.Fatalf("default: cfg=%+v err=%v", cfg, err)
+	}
+}
