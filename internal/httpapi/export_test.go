@@ -72,6 +72,18 @@ func TestExportScoresNeutralisesFormulas(t *testing.T) {
 	if rows[1][5] != "-20" {
 		t.Fatalf("adjustment cell = %q, want %q (numeric negatives must stay unescaped)", rows[1][5], "-20")
 	}
+	if _, err := env.pool.Exec(ctx,
+		`UPDATE teams SET name=$2 WHERE id=$1`, env.teamID, ` =HYPERLINK("https://evil")`); err != nil {
+		t.Fatalf("rename team with leading space: %v", err)
+	}
+	rec = env.get("/api/admin/events/"+itoa(env.eventID)+"/export/scores.csv", env.adminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rows = parseCSVBody(t, rec.Body.String())
+	if want := `' =HYPERLINK("https://evil")`; rows[1][2] != want {
+		t.Fatalf("leading-space team name cell = %q, want %q", rows[1][2], want)
+	}
 }
 
 func TestExportSubmissionsAndAuditDoNotLeakFlags(t *testing.T) {

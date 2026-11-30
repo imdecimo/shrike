@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/decimo/shrike/internal/store/db"
@@ -24,9 +25,12 @@ func safeCell(value string) string {
 	if _, err := strconv.ParseFloat(value, 64); err == nil {
 		return value
 	}
-	switch value[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + value
+	trimmed := strings.TrimLeft(value, " \t\r")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@', '\r':
+			return "'" + value
+		}
 	}
 	return value
 }
