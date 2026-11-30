@@ -20,7 +20,7 @@ COMPOSE_FILE=/srv/shrike/deploy/docker-compose.yml BACKUP_DIR=/srv/shrike/backup
 - `uploads-<ts>.tar.gz`：平台容器 `/data/uploads` 的归档，已用 `tar -tzf` 校验。
 - `manifest-<ts>.sha256`：两个归档的校验和。
 
-三个产物是一套：只有 `manifest-<ts>.sha256` 写出后才算备份成功；任何一步失败，脚本会删掉已改名的 `db-*` 与 `uploads-*`，不会留下“有 dump 没 manifest”的半套备份。同一时间只允许一个备份进程（`$BACKUP_DIR/.lock`），cron 重叠时后来的进程直接失败。
+三个产物是一套：只有 `manifest-<ts>.sha256` 写出后才算备份成功。失败的一轮只删除**本轮自己**已改名的文件（不会碰其它进程已提交的备份集），最终目录里不会留下改好名的 `db-*` 或 `uploads-*` 半套件。安装 `flock` 时，重叠的备份会快速失败并报“另一个备份正在运行”；没有 `flock` 的宿主机只打印警告后继续，因此不要安排重叠的备份任务。
 
 脚本以 `umask 077` 运行：新建的 `BACKUP_DIR` 为 `0700`，归档与 manifest 为 `0600`。保留策略：`RETENTION_DAYS`（默认 14）天前的 `db-*`、`uploads-*`、`manifest-*` 与 `*.tmp` 会被删除，备份目录里的其它文件不受影响。建议把 `BACKUP_DIR` 放到独立磁盘并纳入主机级异地备份。
 
