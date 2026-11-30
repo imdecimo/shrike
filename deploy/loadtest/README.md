@@ -1,0 +1,21 @@
+# k6 压测
+
+前置：`TRUST_PROXY=true bash web/e2e/serve.sh`（fake 运行时、独立 `shrike_e2e` 库）；或使用独立测试主机。不要对生产库跑 full 档。
+
+重跑必须换一个全新的 `serve.sh` 数据库：脚本会 DROP 并重建 `shrike_e2e`，否则已存在的队伍只返回空密码，setup 会直接报错退出。
+
+```bash
+# smoke（10 队）
+docker run --rm -i --network host \
+  -e BASE_URL=http://127.0.0.1:18080 -e SCALE=smoke \
+  grafana/k6 run - < deploy/loadtest/k6.js
+
+# full（100 队，16 核 32GB 参考机）
+docker run --rm -i --network host \
+  -e BASE_URL=http://127.0.0.1:18080 -e SCALE=full \
+  grafana/k6 run - < deploy/loadtest/k6.js
+```
+
+`--network host` 只适用于 Linux；Docker Desktop（macOS/Windows）改用 `-e BASE_URL=http://host.docker.internal:18080` 并去掉 `--network host`。
+
+阈值：提交请求（`name:submit`，不含每 VU 首次 argon2 登录）p95 < 200ms；WS 连接+首帧快照（`ws_snapshot_ms`）p95 < 500ms；队伍登录、提交被拒、WS 连接、首帧快照四个检查项的 rate 均需 > 0.99，避免样本为空时空过。阈值失败时 k6 退出码非零。提交场景使用“格式正确但不存在的 Flag”，覆盖鉴权/限流/哈希查找路径；有效 Flag 的计分与广播由 E2E 与单元测试覆盖。
