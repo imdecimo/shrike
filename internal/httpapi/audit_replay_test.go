@@ -102,4 +102,64 @@ func TestAuditReplayResetAdjustRecompute(t *testing.T) {
 			t.Fatalf("entry without actor: %+v", entry)
 		}
 	}
+
+	// The replayed rows must also carry the detail keys the replay guide relies on.
+	decodeDetail := func(entry auditEntryView, dst any) {
+		t.Helper()
+		if err := json.Unmarshal(entry.Detail, dst); err != nil {
+			t.Fatalf("decode %s detail %s: %v", entry.Action, entry.Detail, err)
+		}
+	}
+	var resetRequested, adjusted, recomputed, serviceReset bool
+	for _, entry := range body.Entries {
+		switch entry.Action {
+		case "gamebox.reset_requested":
+			resetRequested = true
+			var detail struct {
+				GameboxID *int64 `json:"gamebox_id"`
+				Self      *bool  `json:"self"`
+			}
+			decodeDetail(entry, &detail)
+			if detail.Self == nil || *detail.Self {
+				t.Fatalf("reset_requested self = %v, want false", detail.Self)
+			}
+			if detail.GameboxID == nil || *detail.GameboxID != gameboxID {
+				t.Fatalf("reset_requested gamebox_id = %v, want %d", detail.GameboxID, gameboxID)
+			}
+		case "score.adjusted":
+			adjusted = true
+			var detail struct {
+				Points *int32 `json:"points"`
+				Reason string `json:"reason"`
+			}
+			decodeDetail(entry, &detail)
+			if detail.Points == nil || *detail.Points != 5 {
+				t.Fatalf("score.adjusted points = %v, want 5", detail.Points)
+			}
+			if detail.Reason != "复盘" {
+				t.Fatalf("score.adjusted reason = %q, want %q", detail.Reason, "复盘")
+			}
+		case "round.recomputed":
+			recomputed = true
+			var detail struct {
+				FromSeq *int64 `json:"from_seq"`
+			}
+			decodeDetail(entry, &detail)
+			if detail.FromSeq == nil || *detail.FromSeq != 1 {
+				t.Fatalf("round.recomputed from_seq = %v, want 1", detail.FromSeq)
+			}
+		case "gamebox.reset":
+			// The service-level row is written inside gamebox.Service.Reset; it is
+			// only attributable because the handler passes the actor down.
+			if entry.ActorUserID != nil && *entry.ActorUserID == adminID {
+				serviceReset = true
+			}
+		}
+	}
+	if !resetRequested || !adjusted || !recomputed {
+		t.Fatalf("missing detail rows: reset_requested=%t adjusted=%t recomputed=%t", resetRequested, adjusted, recomputed)
+	}
+	if !serviceReset {
+		t.Fatalf("missing attributable gamebox.reset row for actor %d", adminID)
+	}
 }

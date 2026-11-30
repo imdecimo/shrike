@@ -7,8 +7,11 @@ import (
 
 func TestConnTrackerCap(t *testing.T) {
 	tr := newConnTracker()
-	if !tr.acquire("user:1:7", 2) || !tr.acquire("user:1:7", 2) {
-		t.Fatalf("first two acquires should pass")
+	if !tr.acquire("user:1:7", 2) {
+		t.Fatalf("first acquire should pass")
+	}
+	if !tr.acquire("user:1:7", 2) {
+		t.Fatalf("second acquire should pass")
 	}
 	tr.release("user:1:7")
 	if !tr.acquire("user:1:7", 2) {
