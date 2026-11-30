@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -41,15 +42,81 @@ func Run(ctx context.Context, cfg config.Config, out io.Writer) int {
 }
 
 func Checks(ctx context.Context, cfg config.Config) []Check {
+	expected, versionErr := store.MigrationsVersion()
+	migrationsErr := versionErr
+	if migrationsErr == nil {
+		migrationsErr = checkMigrations(ctx, cfg.DatabaseURL, expected)
+	}
 	return []Check{
 		{Name: "config", Err: nil},
 		{Name: "database", Err: checkDatabase(ctx, cfg.DatabaseURL)},
+		{Name: "migrations", Err: migrationsErr},
 		{Name: "checker directory", Err: checkDirectory(cfg.CheckerDir)},
 		{Name: "port range", Err: validatePortRange(cfg.PortRangeStart, cfg.PortRangeEnd)},
 		{Name: "docker", Err: checkDocker(ctx)},
 		{Name: "port pool", Err: checkPortPool(ctx, cfg)},
 		{Name: "disk space", Err: checkDisk(cfg.UploadDir)},
+		{Name: "backup directory", Err: checkBackupDir(os.Getenv("BACKUP_DIR"))},
 	}
+}
+
+func checkMigrations(ctx context.Context, databaseURL string, expected uint) error {
+	pool, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	var version int64
+	var dirty bool
+	if err := pool.QueryRow(ctx,
+		`SELECT version, dirty FROM schema_migrations LIMIT 1`).Scan(&version, &dirty); err != nil {
+		return fmt.Errorf("读取 schema_migrations 失败（是否已迁移？）: %w", err)
+	}
+	return migrationState(uint(version), expected, dirty)
+}
+
+func migrationState(version, expected uint, dirty bool) error {
+	if dirty {
+		return fmt.Errorf("数据库迁移处于 dirty 状态（version %d），需要人工修复", version)
+	}
+	if version < expected {
+		return fmt.Errorf("数据库迁移落后：当前 %d，期望 %d", version, expected)
+	}
+	if version > expected {
+		return fmt.Errorf("数据库版本 %d 高于程序内嵌的 %d，请升级程序", version, expected)
+	}
+	return nil
+}
+
+func checkBackupDir(dir string) error {
+	if dir == "" {
+		dir = "./backups"
+	}
+	info, err := os.Stat(dir)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s 不是目录", dir)
+		}
+		return probeWritable(dir)
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	parent := filepath.Dir(dir)
+	if _, err := os.Stat(parent); err != nil {
+		return fmt.Errorf("备份目录 %s 不存在且父目录不可用: %w", dir, err)
+	}
+	return probeWritable(parent)
+}
+
+func probeWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".doctor-backup-*")
+	if err != nil {
+		return fmt.Errorf("%s 不可写: %w", dir, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }
 
 func checkDatabase(ctx context.Context, dsn string) error {

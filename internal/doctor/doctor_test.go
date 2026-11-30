@@ -26,6 +26,28 @@ func TestValidatePortRange(t *testing.T) {
 	}
 }
 
+func TestMigrationState(t *testing.T) {
+	if err := migrationState(5, 5, false); err != nil {
+		t.Fatalf("equal: %v", err)
+	}
+	if err := migrationState(4, 5, false); err == nil {
+		t.Fatalf("behind should fail")
+	}
+	if err := migrationState(5, 5, true); err == nil {
+		t.Fatalf("dirty should fail")
+	}
+}
+
+func TestBackupDirWritable(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkBackupDir(dir); err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	if err := checkBackupDir(filepath.Join(dir, "missing", "nested")); err == nil {
+		t.Fatalf("missing parent should fail")
+	}
+}
+
 func TestCheckDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if err := checkDirectory(dir); err != nil {
