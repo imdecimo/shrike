@@ -2,10 +2,12 @@ import { Navigate, createRootRoute, createRoute, createRouter } from '@tanstack/
 import { Root } from './components/AppShell'
 import { ErrorState } from './components/ErrorState'
 import { useMe, useSetupStatus } from './lib/auth'
-import { AdminPage } from './pages/AdminPage'
+import { AdminLayout } from './components/admin/AdminLayout'
 import { EventDetailPage } from './pages/admin/EventDetailPage'
 import { EventLivePage } from './pages/admin/EventLivePage'
 import { EventsPage } from './pages/admin/EventsPage'
+import { PlatformAuditPage } from './pages/admin/PlatformAuditPage'
+import { PlatformOverviewPage } from './pages/admin/PlatformOverviewPage'
 import { LoginPage } from './pages/LoginPage'
 import { PasswordPage } from './pages/PasswordPage'
 import { RegisterPage } from './pages/RegisterPage'
@@ -75,13 +77,25 @@ const setupRoute = createRoute({
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
-  component: AdminPage,
+  component: AdminLayout,
+})
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  component: PlatformOverviewPage,
 })
 
 const adminUsersRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/admin/users',
+  getParentRoute: () => adminRoute,
+  path: '/users',
   component: UsersPage,
+})
+
+const adminAuditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/audit',
+  component: PlatformAuditPage,
 })
 
 const passwordRoute = createRoute({
@@ -91,20 +105,20 @@ const passwordRoute = createRoute({
 })
 
 const adminEventsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/admin/events',
+  getParentRoute: () => adminRoute,
+  path: '/events',
   component: EventsPage,
 })
 
 const adminEventDetailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/admin/events/$eventId',
+  getParentRoute: () => adminRoute,
+  path: '/events/$eventId',
   component: EventDetailPage,
 })
 
 const adminEventLiveRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/admin/events/$eventId/live',
+  getParentRoute: () => adminRoute,
+  path: '/events/$eventId/live',
   component: EventLivePage,
 })
 
@@ -138,11 +152,14 @@ export const router = createRouter({
     loginRoute,
     registerRoute,
     setupRoute,
-    adminRoute,
-    adminUsersRoute,
-    adminEventsRoute,
-    adminEventDetailRoute,
-    adminEventLiveRoute,
+    adminRoute.addChildren([
+      adminIndexRoute,
+      adminUsersRoute,
+      adminAuditRoute,
+      adminEventsRoute,
+      adminEventDetailRoute,
+      adminEventLiveRoute,
+    ]),
     screenRoute,
     playRoute,
     playTeamRoute,

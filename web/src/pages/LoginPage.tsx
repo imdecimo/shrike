@@ -21,12 +21,12 @@ export function LoginPage() {
     event.preventDefault()
     setError('')
     try {
-      await api('/auth/login', {
+      const res = await api<{ user: { role: string } }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username, password }),
       })
       await queryClient.invalidateQueries({ queryKey: ['me'] })
-      await navigate({ to: '/admin' })
+      await navigate({ to: res.user.role === 'platform_admin' ? '/admin' : '/play' })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败')
     }

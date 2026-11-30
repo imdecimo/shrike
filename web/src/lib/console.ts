@@ -54,13 +54,13 @@ export const consoleApi = {
     }),
   deleteBulletin: (eventId: number, bulletinId: number) =>
     api<void>(`/admin/events/${eventId}/bulletins/${bulletinId}`, { method: 'DELETE' }),
-  audit: (eventId: number, params: { action?: string; beforeId?: number; limit?: number }) => {
+  audit: (eventId: number | undefined, params: { action?: string; beforeId?: number; limit?: number }) => {
     const query = new URLSearchParams({
-      event_id: String(eventId),
       action: params.action ?? '',
       before_id: String(params.beforeId ?? 0),
       limit: String(params.limit ?? 50),
     })
+    if (eventId !== undefined) query.set('event_id', String(eventId))
     return api<{ entries: AuditEntry[]; next_before_id: number | null }>(`/admin/audit?${query.toString()}`)
   },
 }

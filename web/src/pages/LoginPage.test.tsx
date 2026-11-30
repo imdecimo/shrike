@@ -36,8 +36,13 @@ function renderLoginPage() {
     path: '/admin',
     component: () => <p>控制台</p>,
   })
+  const playRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/play',
+    component: () => <p>选手端</p>,
+  })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([loginRoute, adminRoute]),
+    routeTree: rootRoute.addChildren([loginRoute, adminRoute, playRoute]),
     history: createMemoryHistory({ initialEntries: ['/login'] }),
     scrollRestoration: false,
   })
@@ -102,5 +107,29 @@ describe('LoginPage', () => {
         return new Headers(init?.headers).get('X-CSRF-Token') === 'csrf-session'
       }),
     ).toBe(true)
+  })
+
+  it('sends players to the play area after login', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/auth/me') {
+        return jsonResponse({ error: { code: 'unauthorized', message: '未登录' } }, 401)
+      }
+      if (url === '/api/auth/login') {
+        return jsonResponse({ user: { id: 2, username: 'player', role: 'player' } })
+      }
+      return new Response('not found', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderLoginPage()
+
+    const submit = await screen.findByRole('button', { name: '登录' })
+    await waitFor(() => expect(submit).not.toBeDisabled())
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'player' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password-123' } })
+    fireEvent.click(submit)
+
+    expect(await screen.findByText('选手端')).toBeInTheDocument()
   })
 })
