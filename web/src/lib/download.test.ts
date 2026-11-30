@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { downloadText } from './download'
+import { downloadText, ensureBOM } from './download'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -48,5 +48,12 @@ describe('downloadText', () => {
     vi.runAllTimers()
 
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:download')
+  })
+})
+
+describe('ensureBOM', () => {
+  it('prefixes text that has no BOM and leaves existing BOMs alone', () => {
+    expect(ensureBOM('a,b')).toBe('\uFEFFa,b')
+    expect(ensureBOM('\uFEFFa,b')).toBe('\uFEFFa,b')
   })
 })

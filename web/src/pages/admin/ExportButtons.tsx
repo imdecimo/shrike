@@ -41,7 +41,11 @@ export function ExportButtons({ eventId }: { eventId: number }) {
           {pending === kind ? '导出中…' : labels[kind]}
         </Button>
       ))}
-      {error ? <span className="text-sm text-red-400">{error}</span> : null}
+      {error ? (
+        <span role="alert" className="text-sm text-red-400">
+          {error}
+        </span>
+      ) : null}
     </div>
   )
 }

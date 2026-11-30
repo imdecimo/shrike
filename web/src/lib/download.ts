@@ -1,5 +1,9 @@
+export function ensureBOM(text: string): string {
+  return text.startsWith('\uFEFF') ? text : `\uFEFF${text}`
+}
+
 export function downloadText(filename: string, text: string) {
-  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' })
+  const blob = new Blob([ensureBOM(text)], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url

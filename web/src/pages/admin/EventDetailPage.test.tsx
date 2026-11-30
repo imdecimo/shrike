@@ -187,6 +187,9 @@ describe('EventDetailPage', () => {
     expect(screen.getByRole('button', { name: '归档' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '开始比赛' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '删除赛事' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导出成绩' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导出提交' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导出审计' })).toBeInTheDocument()
     expect(await screen.findByLabelText('赛事名称')).toHaveValue('春季联赛')
   })
 
