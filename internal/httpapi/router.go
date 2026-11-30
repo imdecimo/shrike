@@ -102,6 +102,7 @@ func New(deps Deps) http.Handler {
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
 			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
+			r.Get("/audit", h.requireSession(h.auditLog))
 
 			// Flat paths avoid chi's trailing-slash mismatch. Event-scoped role
 			// checks live in the handlers; only creation/deletion are platform-only.
