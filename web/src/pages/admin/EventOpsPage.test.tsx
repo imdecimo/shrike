@@ -5,20 +5,27 @@ import { consoleApi } from '@/lib/console'
 import { eventsApi } from '@/lib/events'
 import { teamsApi } from '@/lib/teams'
 import type { AdminBulletin, Event, EventStatus, GameboxView, RealtimeMessage, RoundView, Team } from '@/lib/types'
-import { EventLivePage } from './EventLivePage'
+import { EventOpsPage } from './EventOpsPage'
 
 const realtime = vi.hoisted(() => ({
   handler: null as ((msg: RealtimeMessage) => void) | null,
   connects: 0,
   wsArg: null as { id: number; topics: string[] } | null,
 }))
-const auth = vi.hoisted(() => ({ role: 'admin' as 'admin' | 'referee' | 'none' }))
-
-vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ eventId: '7' }),
+const auth = vi.hoisted(() => ({
+  role: 'admin' as 'platform_admin' | 'admin' | 'referee' | 'none',
+  status: 'running' as EventStatus,
 }))
-vi.mock('@/lib/eventRole', () => ({
-  useEventRole: () => ({ role: auth.role, isLoading: false }),
+
+vi.mock('@/components/admin/EventContext', () => ({
+  useEventContext: () => ({
+    event: { id: 7, name: '运维赛事', status: auth.status },
+    role: auth.role,
+    roleLoading: false,
+    canWrite: auth.role === 'platform_admin' || auth.role === 'admin',
+    canManageEvent: auth.role === 'platform_admin' || auth.role === 'admin',
+    canManageStaff: auth.role === 'platform_admin',
+  }),
 }))
 vi.mock('@/lib/console', () => ({
   consoleApi: {
@@ -39,7 +46,7 @@ vi.mock('@/lib/console', () => ({
     deleteBulletin: vi.fn(),
   },
 }))
-vi.mock('@/lib/events', () => ({ eventsApi: { transition: vi.fn(), get: vi.fn() } }))
+vi.mock('@/lib/events', () => ({ eventsApi: { transition: vi.fn() } }))
 vi.mock('@/lib/teams', () => ({ teamsApi: { list: vi.fn() } }))
 vi.mock('@/lib/realtime', () => ({
   wsURL: (id: number, topics: string[]) => {
@@ -91,15 +98,16 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <EventLivePage />
+      <EventOpsPage />
     </QueryClientProvider>,
   )
 }
 
-describe('EventLivePage', () => {
+describe('EventOpsPage', () => {
   beforeEach(() => {
     cleanup()
     auth.role = 'admin'
+    auth.status = 'running'
     realtime.handler = null
     realtime.connects = 0
     realtime.wsArg = null
@@ -111,7 +119,6 @@ describe('EventLivePage', () => {
     vi.mocked(consoleApi.alerts).mockResolvedValue({ alerts: [] })
     vi.mocked(consoleApi.bulletins).mockResolvedValue({ bulletins: [] })
     vi.mocked(teamsApi.list).mockResolvedValue({ teams: [] })
-    vi.mocked(eventsApi.get).mockResolvedValue({ id: 7, status: 'running' } as Event)
   })
 
   it('renders overview counts and the live round', async () => {
@@ -410,7 +417,7 @@ describe('EventLivePage', () => {
 
   it('shows the overview failure with a retry and keeps the matrix and rounds', async () => {
     vi.mocked(consoleApi.overview).mockRejectedValue(new Error('总览加载失败'))
-    vi.mocked(eventsApi.get).mockResolvedValue({ id: 7, status: 'finished' } as Event)
+    auth.status = 'finished'
     vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [settledRound] })
     renderPage()
     expect(await screen.findByText('总览加载失败')).toBeInTheDocument()

@@ -1,10 +1,17 @@
-import { Navigate, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
+import { Navigate, createRootRoute, createRoute, createRouter, useParams } from '@tanstack/react-router'
 import { Root } from './components/AppShell'
 import { ErrorState } from './components/ErrorState'
-import { useMe, useSetupStatus } from './lib/auth'
 import { AdminLayout } from './components/admin/AdminLayout'
-import { EventDetailPage } from './pages/admin/EventDetailPage'
-import { EventLivePage } from './pages/admin/EventLivePage'
+import { EventLayout } from './components/admin/EventLayout'
+import { useMe, useSetupStatus } from './lib/auth'
+import { EventAuditPage } from './pages/admin/EventAuditPage'
+import { EventExportPage } from './pages/admin/EventExportPage'
+import { EventOpsPage } from './pages/admin/EventOpsPage'
+import { EventOverviewPage } from './pages/admin/EventOverviewPage'
+import { EventSettingsPage } from './pages/admin/EventSettingsPage'
+import { EventStaffPage } from './pages/admin/EventStaffPage'
+import { EventTargetsPage } from './pages/admin/EventTargetsPage'
+import { EventTeamsPage } from './pages/admin/EventTeamsPage'
 import { EventsPage } from './pages/admin/EventsPage'
 import { PlatformAuditPage } from './pages/admin/PlatformAuditPage'
 import { PlatformOverviewPage } from './pages/admin/PlatformOverviewPage'
@@ -110,16 +117,80 @@ const adminEventsRoute = createRoute({
   component: EventsPage,
 })
 
-const adminEventDetailRoute = createRoute({
+function EventOverviewRedirect() {
+  const { eventId } = useParams({ from: '/admin/events/$eventId' })
+  return <Navigate to="/admin/events/$eventId/overview" params={{ eventId }} replace />
+}
+
+function EventLiveRedirect() {
+  const { eventId } = useParams({ from: '/admin/events/$eventId/live' })
+  return <Navigate to="/admin/events/$eventId/ops" params={{ eventId }} replace />
+}
+
+const eventLayoutRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/events/$eventId',
-  component: EventDetailPage,
+  component: EventLayout,
 })
 
-const adminEventLiveRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: '/events/$eventId/live',
-  component: EventLivePage,
+const eventIndexRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/',
+  component: EventOverviewRedirect,
+})
+
+const eventOverviewRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/overview',
+  component: EventOverviewPage,
+})
+
+const eventTargetsRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/targets',
+  component: EventTargetsPage,
+})
+
+const eventTeamsRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/teams',
+  component: EventTeamsPage,
+})
+
+const eventStaffRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/staff',
+  component: EventStaffPage,
+})
+
+const eventOpsRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/ops',
+  component: EventOpsPage,
+})
+
+const eventAuditRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/audit',
+  component: EventAuditPage,
+})
+
+const eventExportRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/export',
+  component: EventExportPage,
+})
+
+const eventSettingsRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/settings',
+  component: EventSettingsPage,
+})
+
+const eventLiveRoute = createRoute({
+  getParentRoute: () => eventLayoutRoute,
+  path: '/live',
+  component: EventLiveRedirect,
 })
 
 const screenRoute = createRoute({
@@ -157,8 +228,18 @@ export const router = createRouter({
       adminUsersRoute,
       adminAuditRoute,
       adminEventsRoute,
-      adminEventDetailRoute,
-      adminEventLiveRoute,
+      eventLayoutRoute.addChildren([
+        eventIndexRoute,
+        eventOverviewRoute,
+        eventTargetsRoute,
+        eventTeamsRoute,
+        eventStaffRoute,
+        eventOpsRoute,
+        eventAuditRoute,
+        eventExportRoute,
+        eventSettingsRoute,
+        eventLiveRoute,
+      ]),
     ]),
     screenRoute,
     playRoute,
