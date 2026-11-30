@@ -54,6 +54,11 @@ export function LoginPage() {
             </Button>
           </form>
           <p className="mt-4 text-center text-sm text-slate-400">
+            <Link to="/register" className="text-cyan-300 hover:underline">
+              还没有账号？注册
+            </Link>
+          </p>
+          <p className="mt-2 text-center text-sm text-slate-400">
             <Link to="/setup" className="text-cyan-300 hover:underline">
               首次部署？前往初始化
             </Link>
