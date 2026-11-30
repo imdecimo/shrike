@@ -122,6 +122,12 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("SETTLE_TIMEOUT_SECONDS must be between 5 and 600"))
 	}
 	c.CookieSecure = c.AppEnv == "production"
+	if _, ok := os.LookupEnv("COOKIE_SECURE"); ok {
+		c.CookieSecure, err = boolEnv("COOKIE_SECURE", c.CookieSecure)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 	c.TrustProxy, err = boolEnv("TRUST_PROXY", false)
 	if err != nil {
 		errs = append(errs, err)

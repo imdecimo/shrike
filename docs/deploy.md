@@ -37,6 +37,7 @@ Compose 从 `deploy/.env` 读取变量（模板是 `deploy/.env.example`；仓�
 | `DOCKER_GID` | 宿主机 `/var/run/docker.sock` 的组 ID（`stat -c '%g' /var/run/docker.sock`），默认 `999` |
 | `PORT_RANGE_START` / `PORT_RANGE_END` | 靶机宿主端口池，默认 `20000`–`30000` |
 | `TZ` | 默认 `Asia/Shanghai` |
+| `COOKIE_SECURE` | 会话 Cookie 的 Secure 标志；生产默认 `true`，开发默认 `false`。仅在可信内网用纯 HTTP 访问时设为 `false`（否则浏览器会丢弃 Secure Cookie，表现为登录成功但会话不生效） |
 
 并发与超时（都有默认值，通常不用改）：`WORKER_CONCURRENCY`（默认 4，1–32）、`GAMEBOX_CONCURRENCY`（默认 4，1–32）、`CHECK_WORKER_CONCURRENCY`（默认 16，1–64）、`SETTLE_TIMEOUT_SECONDS`（默认 60，5–600）。
 

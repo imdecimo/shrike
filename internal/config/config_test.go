@@ -73,6 +73,34 @@ func TestLoadProductionCookieSecure(t *testing.T) {
 	}
 }
 
+func TestLoadCookieSecureOverride(t *testing.T) {
+	setEnv(t, map[string]string{
+		"APP_ENV":         "production",
+		"COOKIE_SECURE":   "false",
+		"SECRET_KEY":      "0123456789abcdef0123456789abcdef",
+		"DATABASE_URL":    "postgres://shrike:shrike@localhost:5432/shrike?sslmode=disable",
+		"PUBLIC_BASE_URL": "http://192.168.239.92",
+	})
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.CookieSecure {
+		t.Fatalf("COOKIE_SECURE=false must override the production default")
+	}
+
+	env := validEnv()
+	env["COOKIE_SECURE"] = "true"
+	setEnv(t, env)
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !c.CookieSecure {
+		t.Fatalf("COOKIE_SECURE=true must override the development default")
+	}
+}
+
 func TestLoadAllowsEmptyBootstrapToken(t *testing.T) {
 	env := validEnv()
 	env["ADMIN_BOOTSTRAP_TOKEN"] = ""
@@ -167,6 +195,7 @@ func TestLoadRejectsBadInput(t *testing.T) {
 		"bad port":           {map[string]string{"PORT_RANGE_START": "30000", "PORT_RANGE_END": "20000"}, "PORT_RANGE"},
 		"bad port int":       {map[string]string{"PORT_RANGE_END": "not-a-number"}, "PORT_RANGE_END must be an integer"},
 		"bad trust px":       {map[string]string{"TRUST_PROXY": "maybe"}, "TRUST_PROXY"},
+		"bad cookie secure":  {map[string]string{"COOKIE_SECURE": "maybe"}, "COOKIE_SECURE"},
 		"bad app env":        {map[string]string{"APP_ENV": "staging"}, "APP_ENV"},
 		"missing db url":     {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL"},
 	}

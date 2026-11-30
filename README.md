@@ -136,6 +136,7 @@ M2 在 M1 的配置闭环上打通容器生命周期：平台按“已批准队�
 - `WORKER_CONCURRENCY`（默认 4，1–32）：worker goroutine 数。
 - `GAMEBOX_CONCURRENCY`（默认 4，1–32）：单次 provision 内并发创建容器数。
 - `GAMEBOX_RUNTIME`（默认 `docker`）：`fake` 仅用于 E2E/压测，`APP_ENV=production` 时拒绝启动。
+- `COOKIE_SECURE`：会话 Cookie 的 Secure 标志，生产默认 `true`；仅在可信内网用纯 HTTP 访问时设为 `false`，否则浏览器会丢弃会话 Cookie。
 - Docker Engine 24+，平台容器必须挂载 `/var/run/docker.sock`；启动时 `Ping` 失败会直接退出。
 
 ### 运行镜像
