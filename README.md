@@ -135,6 +135,7 @@ M2 在 M1 的配置闭环上打通容器生命周期：平台按“已批准队�
 
 - `WORKER_CONCURRENCY`（默认 4，1–32）：worker goroutine 数。
 - `GAMEBOX_CONCURRENCY`（默认 4，1–32）：单次 provision 内并发创建容器数。
+- `GAMEBOX_RUNTIME`（默认 `docker`）：`fake` 仅用于 E2E/压测，`APP_ENV=production` 时拒绝启动。
 - Docker Engine 24+，平台容器必须挂载 `/var/run/docker.sock`；启动时 `Ping` 失败会直接退出。
 
 ### 运行镜像
@@ -398,7 +399,15 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - 验收 5：提交 p95 < 200ms、WS 快照 p95 < 500ms；广播分发用 `BenchmarkHubPublishFanout` 记录。
 - 验收 6/7 已在 Plan 5B 完成；M6 演练见 [docs/rehearsal.md](docs/rehearsal.md)。
 
-演练赛（M6）步骤与验收 1–4：见 [docs/rehearsal.md](docs/rehearsal.md)。
+前置：E2E 脚本覆盖 `E2E_ADMIN_DSN` / `E2E_DATABASE_URL`，默认连 `localhost:55432`；若用仓库默认的 `make db-up`（5432），先导出：
+
+```bash
+E2E_ADMIN_DSN='postgres://shrike:shrike@localhost:5432/postgres?sslmode=disable' \
+E2E_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike_e2e?sslmode=disable' \
+bash web/e2e/serve.sh
+```
+
+也可用 `POSTGRES_PORT=55432 make db-up` 让开发实例监听 55432。
 
 ## 检查
 

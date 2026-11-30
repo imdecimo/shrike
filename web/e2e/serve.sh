@@ -29,7 +29,7 @@ export SECRET_KEY=0123456789abcdef0123456789abcdef
 export ADMIN_BOOTSTRAP_TOKEN=e2e-bootstrap-token
 export GAMEBOX_RUNTIME=fake
 export CHECKER_DIR="$ROOT/checkers"
-UPLOAD_DIR=$(mktemp -d)
+UPLOAD_DIR=$(mktemp -d)  # exec 之后 trap 不会执行；该临时目录留给系统临时目录清理。
 export UPLOAD_DIR
 export PUBLIC_HOST=127.0.0.1
 export PORT_RANGE_START=19000

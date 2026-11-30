@@ -33,7 +33,7 @@
 1. **fake 不泄漏到生产**：默认仍是 Docker；只有显式 `GAMEBOX_RUNTIME=fake` 才跳过 Ping，日志明确标注。测试在 Task 1。
 2. **E2E 不碰开发库**：启动脚本只重建 `shrike_e2e`；E2E 的 admin/队伍/提交都在该库。测试在 Task 1/3。
 3. **E2E 真断言**：提交后榜单出现该队分数、导出产生文件；删掉这些断言测试必须失败。测试在 Task 3。
-4. **压测可复现**：k6 setup 幂等、阈值失败即非零退出；smoke 结果与 full 跑法写入文档。测试在 Task 4/5。
+4. **压测可复现**：k6 setup 只对管理员引导幂等；一次运行需要全新的 `shrike_e2e`（重跑 `serve.sh`），旧库会因队伍已存在（空密码）直接失败退出——这是接受的契约。阈值失败即非零退出；smoke 结果与 full 跑法写入文档。测试在 Task 4/5。
 5. **演练手册可执行**：M6 的 10 队×2 靶机×3 回合步骤、故障注入与验收 1–4 判定可照做。测试在 Task 6。
 
 ---
@@ -527,6 +527,7 @@ git commit -m "test: cover the full contest flow in Playwright"
 - `SCALE=smoke|full`：smoke=10 队，full=100 队；`BASE_URL` 默认 `http://127.0.0.1:18080`。
 - 阈值：提交 API p95 < 200ms；WS 连接+首帧 p95 < 500ms。
 - 场景：`submit`（每 VU 一队，6 秒一次）、`ws`（大屏 token 订阅 scoreboard）。
+- 幂等性：setup 只幂等引导管理员；每次运行前用 `serve.sh` 重建 `shrike_e2e`，否则导入已存在队伍拿到空密码，setup 直接报错退出。
 
 - [ ] **Step 1: 写脚本**
 

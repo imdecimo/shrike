@@ -8,6 +8,16 @@
 - 客户端：k6 v2.4.0（`docker run --rm grafana/k6 version`）。
 - 不要对生产库/生产服务跑 full 档。
 
+前置：E2E 脚本覆盖 `E2E_ADMIN_DSN` / `E2E_DATABASE_URL`，默认连 `localhost:55432`；若用仓库默认的 `make db-up`（5432），先导出：
+
+```bash
+E2E_ADMIN_DSN='postgres://shrike:shrike@localhost:5432/postgres?sslmode=disable' \
+E2E_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike_e2e?sslmode=disable' \
+bash web/e2e/serve.sh
+```
+
+也可用 `POSTGRES_PORT=55432 make db-up` 让开发实例监听 55432。
+
 ## 档位
 
 | 档位 | 队伍 | 场景 |
@@ -52,7 +62,7 @@ k6 默认每轮迭代都会重置 VU 的 cookie jar，而提交场景只在首�
 
 - `http_req_duration{scenario:submit,name:submit}` p95 < 200ms。
 - `ws_snapshot_ms` p95 < 500ms（连接 + 首帧）。
-- 检查率门槛（脚本退出码的组成部分）：`team logged in`、`rejected as not_found/duplicate/closed/limited`、`first frame is snapshot`、`ws connected` 均 rate > 0.99；门槛无样本同样视为失败。
+- 检查率门槛（脚本退出码的组成部分）：`team logged in`、`rejected as not_found/duplicate/closed/limited`、`first frame is snapshot`、`ws connected` 均 rate > 0.99。k6 对没有样本的指标不会自动判失败，所以门槛依赖每条路径都留下样本：提交每轮都执行 `team logged in`；`ws.connect` 抛异常时补记一次 5000ms 的 `ws_snapshot_ms` 样本，并把 `first frame is snapshot` 与 `ws connected` 判为失败。
 
 ## 已知限制
 

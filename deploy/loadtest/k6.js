@@ -5,6 +5,8 @@ import { Trend } from 'k6/metrics'
 
 const BASE = __ENV.BASE_URL || 'http://127.0.0.1:18080'
 const SCALE = __ENV.SCALE || 'smoke'
+// 拼错（如 SCALE=Full）时不能静默按 10 队跑：在 init 阶段直接报错退出。
+if (SCALE !== 'smoke' && SCALE !== 'full') throw new Error(`SCALE must be smoke or full, got "${SCALE}"`)
 const TEAMS = SCALE === 'full' ? 100 : 10
 const ADMIN_PASSWORD = 'loadtest-admin-123'
 const snapshotMs = new Trend('ws_snapshot_ms', true)
@@ -189,36 +191,47 @@ export function wsScenario(data) {
   // 大屏 token 的连接预算按“token+event+客户端 IP”计（internal/httpapi/ws.go:76-79），
   // 每个 VU 用独立 XFF，避免 10 路并发撞上 wsMaxScreenConnections=10。
   let gotFrame = false
-  const res = ws.connect(url, { headers: { 'X-Forwarded-For': team.ip } }, (socket) => {
-    // 升级后没收到任何帧就关闭/超时：记一次超时样本并判失败，避免趋势为空时阈值空过。
-    const recordMissingFrame = () => {
-      if (gotFrame) return
-      gotFrame = true
-      snapshotMs.add(5000)
-      check(false, { 'first frame is snapshot': (v) => v })
-    }
-    socket.on('message', (raw) => {
-      if (gotFrame) return
-      gotFrame = true
-      let frame = null
-      try {
-        frame = JSON.parse(raw)
-      } catch (e) {
-        frame = null
+  let res
+  try {
+    res = ws.connect(url, { headers: { 'X-Forwarded-For': team.ip } }, (socket) => {
+      // 升级后没收到任何帧就关闭/超时：记一次超时样本并判失败，避免趋势为空时阈值空过。
+      const recordMissingFrame = () => {
+        if (gotFrame) return
+        gotFrame = true
+        snapshotMs.add(5000)
+        check(false, { 'first frame is snapshot': (v) => v })
       }
-      // 订阅后的首帧必须是快照（internal/httpapi/ws.go:154-169）；error 帧不算数，
-      // 也不计入延迟，避免把错误帧当成有效首帧。
-      check(frame, { 'first frame is snapshot': (f) => f !== null && f.type === 'snapshot' })
-      if (frame && frame.type === 'snapshot') snapshotMs.add(Date.now() - started)
-      socket.close()
+      socket.on('message', (raw) => {
+        if (gotFrame) return
+        gotFrame = true
+        let frame = null
+        try {
+          frame = JSON.parse(raw)
+        } catch (e) {
+          frame = null
+        }
+        // 订阅后的首帧必须是快照（internal/httpapi/ws.go:154-169）；error 帧不算数，
+        // 也不计入延迟，避免把错误帧当成有效首帧。
+        check(frame, { 'first frame is snapshot': (f) => f !== null && f.type === 'snapshot' })
+        if (frame && frame.type === 'snapshot') snapshotMs.add(Date.now() - started)
+        socket.close()
+      })
+      // 101 之后对端直接断开也会走这里；与超时路径共用 gotFrame 防止重复计数。
+      socket.on('close', () => recordMissingFrame())
+      socket.setTimeout(() => {
+        recordMissingFrame()
+        socket.close()
+      }, 5000)
     })
-    // 101 之后对端直接断开也会走这里；与超时路径共用 gotFrame 防止重复计数。
-    socket.on('close', () => recordMissingFrame())
-    socket.setTimeout(() => {
-      recordMissingFrame()
-      socket.close()
-    }, 5000)
-  })
+  } catch (e) {
+    // 连接直接抛异常（连回调都不执行）：同样留样本与失败检查，让检查率阈值失败，
+    // 而不是把这些指标留空（k6 对空指标不判失败）。
+    console.error(`ws connect: ${e.message}`)
+    snapshotMs.add(5000)
+    check(false, { 'first frame is snapshot': (v) => v })
+    check(false, { 'ws connected': (r) => r && r.status === 101 })
+    return
+  }
   check(res, { 'ws connected': (r) => r && r.status === 101 })
   sleep(1)
 }

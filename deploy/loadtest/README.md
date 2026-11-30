@@ -2,6 +2,8 @@
 
 前置：`TRUST_PROXY=true bash web/e2e/serve.sh`（fake 运行时、独立 `shrike_e2e` 库）；或使用独立测试主机。不要对生产库跑 full 档。
 
+E2E 脚本默认连 `localhost:55432`；仓库默认的 `make db-up` 监听 5432，此时需导出 `E2E_ADMIN_DSN='postgres://shrike:shrike@localhost:5432/postgres?sslmode=disable' E2E_DATABASE_URL='postgres://shrike:shrike@localhost:5432/shrike_e2e?sslmode=disable'` 再执行上面的命令，或用 `POSTGRES_PORT=55432 make db-up`。
+
 重跑必须换一个全新的 `serve.sh` 数据库：脚本会 DROP 并重建 `shrike_e2e`，否则已存在的队伍只返回空密码，setup 会直接报错退出。
 
 ```bash
