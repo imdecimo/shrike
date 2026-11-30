@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
@@ -51,6 +52,7 @@ func newPlayerEnv(t *testing.T) playerEnv {
 	h := New(Deps{
 		Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q,
 		Gameboxes: svc, Flags: keyring, Submissions: submission.NewService(q, keyring),
+		Alerts: anticheat.New(q, slog.New(slog.NewTextHandler(io.Discard, nil))),
 	})
 	ctx := context.Background()
 	var eventID int64
@@ -292,5 +294,58 @@ func TestSubmissionRateLimit(t *testing.T) {
 	rec := postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": "nope"})
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("11th status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// alertSubject returns the sole anti-cheat alert subject for a rule.
+func (e playerEnv) alertSubject(t *testing.T, rule string) string {
+	t.Helper()
+	var subject string
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT subject FROM anti_cheat_alerts WHERE event_id=$1 AND rule=$2`,
+		e.eventID, rule).Scan(&subject); err != nil {
+		t.Fatalf("alert %s: %v", rule, err)
+	}
+	return subject
+}
+
+func TestPlayerSubmissionEvaluatesAntiCheat(t *testing.T) {
+	e := newPlayerEnv(t)
+	// Both captures come from the same client address; the second one makes
+	// the submitting IP a cluster of two teams.
+	rec := postJSONCSRF(t, e.h, "/api/submissions", e.blueTok, e.blueCSRF, map[string]any{"flag": e.redFlag})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("blue status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	// The captured gamebox is internal to the anti-cheat rules.
+	if bytes.Contains(rec.Body.Bytes(), []byte("victim_gamebox_id")) {
+		t.Fatalf("submit response exposed the victim gamebox: %s", rec.Body.String())
+	}
+	rec = postJSONCSRF(t, e.h, "/api/submissions", e.redTok, e.redCSRF, map[string]any{"flag": e.blueFlag})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("red status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if got := e.alertSubject(t, "ip_cluster"); got != "ip:192.0.2.1" {
+		t.Fatalf("ip_cluster subject = %q", got)
+	}
+}
+
+func TestPlayerBatchSubmissionEvaluatesAntiCheat(t *testing.T) {
+	e := newPlayerEnv(t)
+	rec := postJSONCSRF(t, e.h, "/api/submissions/batch", e.blueTok, e.blueCSRF,
+		map[string]any{"flags": []string{e.redFlag}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("blue batch status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	rec = postJSONCSRF(t, e.h, "/api/submissions/batch", e.redTok, e.redCSRF,
+		map[string]any{"flags": []string{e.blueFlag}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("red batch status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte("victim")) {
+		t.Fatalf("batch response exposed the victim gamebox: %s", rec.Body.String())
+	}
+	if got := e.alertSubject(t, "ip_cluster"); got != "ip:192.0.2.1" {
+		t.Fatalf("ip_cluster subject = %q", got)
 	}
 }

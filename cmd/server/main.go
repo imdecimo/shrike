@@ -13,6 +13,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/doctor"
 	"github.com/decimo/shrike/internal/flag"
@@ -123,6 +124,7 @@ func main() {
 		Publisher:                 publisher,
 	})
 	submissionService := submission.NewService(queries, keyring)
+	antiCheatService := anticheat.New(queries, logger)
 
 	handler := httpapi.New(httpapi.Deps{
 		Cfg:         cfg,
@@ -131,6 +133,7 @@ func main() {
 		Queries:     queries,
 		Gameboxes:   gameboxService,
 		Submissions: submissionService,
+		Alerts:      antiCheatService,
 		Rounds:      roundEngine,
 		Flags:       keyring,
 		Hub:         realtimeHub,

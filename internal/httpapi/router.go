@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
@@ -31,6 +32,7 @@ type Deps struct {
 	Preflight   preflight.Runner
 	Gameboxes   *gamebox.Service
 	Submissions *submission.Service
+	Alerts      *anticheat.Service
 	Rounds      *round.Engine
 	Flags       *flag.Keyring
 	Hub         *realtime.Hub

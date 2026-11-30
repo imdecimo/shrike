@@ -77,7 +77,7 @@ func seedSubmitEnv(t *testing.T) (*Service, *pgxpool.Pool, db.Event, int64, int6
 }
 
 func TestSubmitValidFlag(t *testing.T) {
-	svc, pool, ev, _, _, plain := seedSubmitEnv(t)
+	svc, pool, ev, _, gameboxID, plain := seedSubmitEnv(t)
 	// The seeded flag belongs to the first team, so only another team can
 	// capture it: self submission is a separate (rejected) case.
 	var attackerID int64
@@ -86,18 +86,29 @@ func TestSubmitValidFlag(t *testing.T) {
 		ev.ID).Scan(&attackerID); err != nil {
 		t.Fatalf("insert attacker team: %v", err)
 	}
-	res, err := svc.Submit(context.Background(), ev, attackerID, "  "+plain+"  ")
+	res, err := svc.Submit(context.Background(), ev, attackerID, "  "+plain+"  ", "198.51.100.7")
 	if err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
 	if !res.Accepted || res.Points != 50 {
 		t.Fatalf("result = %+v", res)
 	}
+	if res.VictimGameboxID != gameboxID {
+		t.Fatalf("victim gamebox = %d, want %d", res.VictimGameboxID, gameboxID)
+	}
+	var ip string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT ip FROM flag_submissions WHERE id=$1`, res.SubmissionID).Scan(&ip); err != nil {
+		t.Fatalf("read submission ip: %v", err)
+	}
+	if ip != "198.51.100.7" {
+		t.Fatalf("stored ip = %q", ip)
+	}
 }
 
 func TestSubmitSelfAndDuplicateAndNotFound(t *testing.T) {
 	svc, pool, ev, teamID, _, plain := seedSubmitEnv(t)
-	if _, err := svc.Submit(context.Background(), ev, teamID, plain); !errors.Is(err, ErrSelf) {
+	if _, err := svc.Submit(context.Background(), ev, teamID, plain, "198.51.100.7"); !errors.Is(err, ErrSelf) {
 		t.Fatalf("self error = %v", err)
 	}
 	// A second team submitting the same flag is valid; then duplicate.
@@ -107,24 +118,24 @@ func TestSubmitSelfAndDuplicateAndNotFound(t *testing.T) {
 		ev.ID).Scan(&otherID); err != nil {
 		t.Fatalf("insert other team: %v", err)
 	}
-	if _, err := svc.Submit(context.Background(), ev, otherID, plain); err != nil {
+	if _, err := svc.Submit(context.Background(), ev, otherID, plain, "198.51.100.7"); err != nil {
 		t.Fatalf("other submit: %v", err)
 	}
-	if _, err := svc.Submit(context.Background(), ev, otherID, plain); !errors.Is(err, ErrDuplicate) {
+	if _, err := svc.Submit(context.Background(), ev, otherID, plain, "198.51.100.7"); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate error = %v", err)
 	}
-	if _, err := svc.Submit(context.Background(), ev, otherID, "flag{00112233445566778899aabbccddeeff}"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Submit(context.Background(), ev, otherID, "flag{00112233445566778899aabbccddeeff}", "198.51.100.7"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("not found error = %v", err)
 	}
 }
 
 func TestSubmitInvalidFormatAndClosed(t *testing.T) {
 	svc, _, ev, teamID, _, _ := seedSubmitEnv(t)
-	if _, err := svc.Submit(context.Background(), ev, teamID, "nope"); !errors.Is(err, ErrInvalidFormat) {
+	if _, err := svc.Submit(context.Background(), ev, teamID, "nope", "198.51.100.7"); !errors.Is(err, ErrInvalidFormat) {
 		t.Fatalf("format error = %v", err)
 	}
 	ev.Status = "paused"
-	if _, err := svc.Submit(context.Background(), ev, teamID, "flag{00112233445566778899aabbccddeeff}"); !errors.Is(err, ErrClosed) {
+	if _, err := svc.Submit(context.Background(), ev, teamID, "flag{00112233445566778899aabbccddeeff}", "198.51.100.7"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed error = %v", err)
 	}
 }

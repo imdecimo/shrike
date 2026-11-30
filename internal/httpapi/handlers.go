@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
 
+	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/auth"
 	"github.com/decimo/shrike/internal/config"
 	"github.com/decimo/shrike/internal/event"
@@ -42,6 +43,7 @@ type Handlers struct {
 	hub       *realtime.Hub
 
 	submissions      *submission.Service
+	alerts           *anticheat.Service
 	flags            *flag.Keyring
 	submitLimiter    *keyedLimiter
 	batchFlagLimiter *keyedLimiter
@@ -91,6 +93,7 @@ func newHandlers(deps Deps) *Handlers {
 		rounds:           deps.Rounds,
 		hub:              deps.Hub,
 		submissions:      deps.Submissions,
+		alerts:           deps.Alerts,
 		flags:            deps.Flags,
 		submitLimiter:    newKeyedLimiter(),
 		batchFlagLimiter: newKeyedLimiter(),

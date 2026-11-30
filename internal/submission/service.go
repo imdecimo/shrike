@@ -38,12 +38,16 @@ type Result struct {
 	Points       int   `json:"points"`
 	RoundSeq     int32 `json:"round_seq"`
 	SubmissionID int64 `json:"submission_id"`
+	// VictimGameboxID is internal: it names the captured gamebox for the
+	// anti-cheat rules and must not widen the player-facing response.
+	VictimGameboxID int64 `json:"-"`
 }
 
-// Submit validates raw against the running round and stores the submission.
-// Only accepted submissions are written: invalid, self and duplicate attempts
-// are answered without touching flag_submissions.
-func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw string) (Result, error) {
+// Submit validates raw against the running round and stores the submission
+// with the submitter's IP; the anti-cheat rules later read that IP back. Only
+// accepted submissions are written: invalid, self and duplicate attempts are
+// answered without touching flag_submissions.
+func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw, ip string) (Result, error) {
 	if ev.Status != string(event.StatusRunning) {
 		return Result{}, ErrClosed
 	}
@@ -85,7 +89,7 @@ func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw str
 	}
 	sub, err := s.q.InsertFlagSubmission(ctx, db.InsertFlagSubmissionParams{
 		EventID: ev.ID, RoundID: roundRow.ID, SubmitterTeamID: teamID,
-		VictimGameboxID: gb.ID, FlagHash: hash, Points: int32(points),
+		VictimGameboxID: gb.ID, FlagHash: hash, Points: int32(points), Ip: ip,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -94,5 +98,5 @@ func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw str
 		}
 		return Result{}, err
 	}
-	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq, SubmissionID: sub.ID}, nil
+	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq, SubmissionID: sub.ID, VictimGameboxID: gb.ID}, nil
 }

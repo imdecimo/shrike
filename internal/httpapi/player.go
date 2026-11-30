@@ -54,7 +54,7 @@ func (h *Handlers) submitFlag(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	res, err := h.submissions.Submit(r.Context(), ev, team.ID, req.Flag)
+	res, err := h.submissions.Submit(r.Context(), ev, team.ID, req.Flag, h.clientIP(r))
 	switch {
 	case errors.Is(err, submission.ErrInvalidFormat):
 		writeError(w, http.StatusBadRequest, "invalid_format", "Flag 格式不正确")
@@ -71,6 +71,12 @@ func (h *Handlers) submitFlag(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("submit flag failed", "event_id", ev.ID, "team_id", team.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 	default:
+		// Alerts are advisory: a failed evaluation never undoes the capture.
+		if h.alerts != nil {
+			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, res.VictimGameboxID, res.RoundSeq, h.clientIP(r)); err != nil {
+				h.log.Warn("anti-cheat evaluate failed", "event_id", ev.ID, "error", err)
+			}
+		}
 		h.publishSubmission(r.Context(), ev.ID, res.SubmissionID)
 		h.publishLiveScoreboard(r.Context(), ev.ID)
 		writeJSON(w, http.StatusCreated, res)
@@ -268,6 +274,9 @@ type batchSubmissionResult struct {
 	RoundSeq int32  `json:"round_seq"`
 	Code     string `json:"code,omitempty"`
 	Message  string `json:"message,omitempty"`
+	// victimID stays internal: the anti-cheat rules need the captured gamebox,
+	// the player-facing batch response does not.
+	victimID int64 `json:"-"`
 }
 
 // submitFlags accepts 1-50 flags per request. One rate-limit token covers the
@@ -317,7 +326,7 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 			results = append(results, item)
 			continue
 		}
-		res, err := h.submissions.Submit(r.Context(), ev, team.ID, raw)
+		res, err := h.submissions.Submit(r.Context(), ev, team.ID, raw, h.clientIP(r))
 		item := batchSubmissionResult{}
 		cancelled := false
 		switch {
@@ -340,11 +349,23 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 			cancelled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 		default:
 			item.Accepted, item.Points, item.RoundSeq = true, res.Points, res.RoundSeq
+			item.victimID = res.VictimGameboxID
 			acceptedIDs = append(acceptedIDs, res.SubmissionID)
 		}
 		results = append(results, item)
 		if cancelled {
 			break
+		}
+	}
+	// Alerts are advisory: a failed evaluation never undoes the captures.
+	if h.alerts != nil {
+		for _, item := range results {
+			if !item.Accepted {
+				continue
+			}
+			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, item.victimID, item.RoundSeq, h.clientIP(r)); err != nil {
+				h.log.Warn("anti-cheat evaluate failed", "event_id", ev.ID, "error", err)
+			}
 		}
 	}
 	for _, id := range acceptedIDs {
