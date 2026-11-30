@@ -50,12 +50,14 @@ func (s *Service) insert(ctx context.Context, eventID int64, rule, subject strin
 }
 
 // EvaluateSubmission checks the two submission-time rules:
-//   - the same victim gamebox's flag was captured by >=3 distinct teams in 10s;
+//   - the same victim gamebox's flag was captured by >=3 distinct teams in the
+//     same round within 10s;
 //   - the submitting IP has been used by >=2 distinct teams in 30m.
-func (s *Service) EvaluateSubmission(ctx context.Context, eventID, victimGameboxID int64, roundSeq int32, ip string) error {
+func (s *Service) EvaluateSubmission(ctx context.Context, eventID, roundID int64, roundSeq int32, victimGameboxID int64, ip string) error {
 	now := time.Now()
 	count, err := s.q.CountDistinctSubmittersForGameboxSince(ctx, db.CountDistinctSubmittersForGameboxSinceParams{
-		EventID: eventID, VictimGameboxID: victimGameboxID, CreatedAt: pgtypeTime(now.Add(-10 * time.Second)),
+		EventID: eventID, RoundID: roundID, VictimGameboxID: victimGameboxID,
+		CreatedAt: pgtypeTime(now.Add(-10 * time.Second)),
 	})
 	if err != nil {
 		return err

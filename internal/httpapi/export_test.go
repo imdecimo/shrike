@@ -129,8 +129,15 @@ func TestExportSubmissionsAndAuditDoNotLeakFlags(t *testing.T) {
 	if len(rows) < 2 {
 		t.Fatalf("submissions rows = %d: %v", len(rows), rows)
 	}
+	if rows[0][7] != "ip" {
+		t.Fatalf("header = %v, want an ip column", rows[0])
+	}
 	if rows[1][2] != "Red" || rows[1][3] != "Blue" {
 		t.Fatalf("submission row = %v, want submitter Red and victim Blue", rows[1])
+	}
+	// The IP lets staff reproduce an ip_cluster alert from the export alone.
+	if rows[1][7] != "192.0.2.1" {
+		t.Fatalf("submission ip = %q, want 192.0.2.1", rows[1][7])
 	}
 	var kind string
 	var rowCount int

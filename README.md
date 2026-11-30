@@ -386,9 +386,9 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 
 ### M5 安全与反作弊（Plan 5B）
 
-- 反作弊只告警：共享 Flag、IP 聚集、提交量异常，管理端运维台可见。
-- WS 每用户/token 每赛事最多 5 条连接；Origin 允许 `PUBLIC_BASE_URL`；空闲赛事状态回收。
-- 验收 6/7：权限矩阵测试（`TestSecurityMatrix`）与审计复盘（`TestAuditReplayResetAdjustRecompute`、`docs/audit-replay.md`）。
+- 反作弊只告警：共享 Flag、IP 聚集、提交量异常，管理端运维台可见；`volume_spike` 用总体 σ，需 ≥11 支有提交的队伍才可能触发，10 队演练不会出现该告警。
+- WS 每用户每赛事最多 5 条连接；大屏 token 按“token + 赛事 + 客户端 IP”计，每个 IP 最多 10 条；Origin 允许 `PUBLIC_BASE_URL`；空闲赛事状态回收。
+- 验收 6/7：权限矩阵测试（`TestSecurityMatrix`、`TestPlayerOwnFlagVisibility`）与审计复盘（`TestAuditReplayResetAdjustRecompute`、`docs/audit-replay.md`）。
 - 安全说明见 [docs/security.md](docs/security.md)；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。
 
 ## 检查

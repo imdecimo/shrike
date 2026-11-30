@@ -73,7 +73,7 @@ func (h *Handlers) submitFlag(w http.ResponseWriter, r *http.Request) {
 	default:
 		// Alerts are advisory: a failed evaluation never undoes the capture.
 		if h.alerts != nil {
-			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, res.VictimGameboxID, res.RoundSeq, h.clientIP(r)); err != nil {
+			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, res.RoundID, res.RoundSeq, res.VictimGameboxID, h.clientIP(r)); err != nil {
 				h.log.Warn("anti-cheat evaluate failed", "event_id", ev.ID, "error", err)
 			}
 		}
@@ -274,9 +274,10 @@ type batchSubmissionResult struct {
 	RoundSeq int32  `json:"round_seq"`
 	Code     string `json:"code,omitempty"`
 	Message  string `json:"message,omitempty"`
-	// victimID stays internal: the anti-cheat rules need the captured gamebox,
-	// the player-facing batch response does not.
+	// victimID and roundID stay internal: the anti-cheat rules need them, the
+	// player-facing batch response does not.
 	victimID int64 `json:"-"`
+	roundID  int64 `json:"-"`
 }
 
 // submitFlags accepts 1-50 flags per request. One rate-limit token covers the
@@ -350,6 +351,7 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 		default:
 			item.Accepted, item.Points, item.RoundSeq = true, res.Points, res.RoundSeq
 			item.victimID = res.VictimGameboxID
+			item.roundID = res.RoundID
 			acceptedIDs = append(acceptedIDs, res.SubmissionID)
 		}
 		results = append(results, item)
@@ -363,7 +365,7 @@ func (h *Handlers) submitFlags(w http.ResponseWriter, r *http.Request) {
 			if !item.Accepted {
 				continue
 			}
-			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, item.victimID, item.RoundSeq, h.clientIP(r)); err != nil {
+			if err := h.alerts.EvaluateSubmission(r.Context(), ev.ID, item.roundID, item.RoundSeq, item.victimID, h.clientIP(r)); err != nil {
 				h.log.Warn("anti-cheat evaluate failed", "event_id", ev.ID, "error", err)
 			}
 		}

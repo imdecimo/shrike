@@ -351,11 +351,20 @@ func TestPlayerBatchSubmissionEvaluatesAntiCheat(t *testing.T) {
 	}
 }
 
-func TestPlayerSubmissionSharedFlagAlert(t *testing.T) {
-	e := newPlayerEnv(t)
+type submitterCredentials struct {
+	token string
+	csrf  string
+}
+
+// sharedFlagSubmitters returns Blue plus one approved captain team per name.
+// Every credential can capture the same foreign flag; all requests share the
+// test client address, so the ip_cluster rule may fire too — the shared-flag
+// tests assert only the shared_flag subject.
+func sharedFlagSubmitters(t *testing.T, e playerEnv, names ...string) []submitterCredentials {
+	t.Helper()
 	ctx := context.Background()
-	submitters := []struct{ token, csrf string }{{e.blueTok, e.blueCSRF}}
-	for _, name := range []string{"Green", "Yellow"} {
+	submitters := []submitterCredentials{{e.blueTok, e.blueCSRF}}
+	for _, name := range names {
 		token, csrf, userID := newTestUserSession(t, e.pool, e.q, name, "user")
 		var teamID int64
 		if err := e.pool.QueryRow(ctx,
@@ -368,22 +377,25 @@ func TestPlayerSubmissionSharedFlagAlert(t *testing.T) {
 			teamID, userID, e.eventID); err != nil {
 			t.Fatalf("insert %s member: %v", name, err)
 		}
-		submitters = append(submitters, struct{ token, csrf string }{token, csrf})
+		submitters = append(submitters, submitterCredentials{token, csrf})
 	}
-	// Blue, Green and Yellow capture Red's flag in quick succession.
-	for i, s := range submitters {
-		rec := postJSONCSRF(t, e.h, "/api/submissions", s.token, s.csrf, map[string]any{"flag": e.redFlag})
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("submit %d status = %d body = %s", i, rec.Code, rec.Body.String())
-		}
-	}
+	return submitters
+}
+
+func (e playerEnv) redGameboxID(t *testing.T) int64 {
+	t.Helper()
 	var redBoxID int64
-	if err := e.pool.QueryRow(ctx,
+	if err := e.pool.QueryRow(context.Background(),
 		`SELECT g.id FROM gameboxes g JOIN teams t ON t.id=g.team_id WHERE g.event_id=$1 AND t.name='Red'`,
 		e.eventID).Scan(&redBoxID); err != nil {
 		t.Fatalf("red gamebox: %v", err)
 	}
-	rows, err := e.pool.Query(ctx,
+	return redBoxID
+}
+
+func (e playerEnv) sharedFlagSubjects(t *testing.T) []string {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(),
 		`SELECT subject FROM anti_cheat_alerts WHERE event_id=$1 AND rule='shared_flag'`, e.eventID)
 	if err != nil {
 		t.Fatalf("query alerts: %v", err)
@@ -400,8 +412,48 @@ func TestPlayerSubmissionSharedFlagAlert(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("alerts: %v", err)
 	}
+	return subjects
+}
+
+func assertSharedFlagSubject(t *testing.T, subjects []string, redBoxID int64) {
+	t.Helper()
 	want := fmt.Sprintf("flag:1:%d", redBoxID)
 	if len(subjects) != 1 || subjects[0] != want {
 		t.Fatalf("shared_flag subjects = %v, want [%s]", subjects, want)
 	}
+}
+
+func TestPlayerSubmissionSharedFlagAlert(t *testing.T) {
+	e := newPlayerEnv(t)
+	// Blue, Green and Yellow capture Red's flag in quick succession.
+	for i, s := range sharedFlagSubmitters(t, e, "Green", "Yellow") {
+		rec := postJSONCSRF(t, e.h, "/api/submissions", s.token, s.csrf, map[string]any{"flag": e.redFlag})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("submit %d status = %d body = %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	assertSharedFlagSubject(t, e.sharedFlagSubjects(t), e.redGameboxID(t))
+}
+
+func TestPlayerBatchSubmissionSharedFlagAlert(t *testing.T) {
+	e := newPlayerEnv(t)
+	// The batch path maps each accepted item onto EvaluateSubmission; the same
+	// three teams through /api/submissions/batch must produce the same alert.
+	for i, s := range sharedFlagSubmitters(t, e, "Green", "Yellow") {
+		rec := postJSONCSRF(t, e.h, "/api/submissions/batch", s.token, s.csrf,
+			map[string]any{"flags": []string{e.redFlag}})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch %d status = %d body = %s", i, rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Results []batchSubmissionResult `json:"results"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("batch %d decode: %v", i, err)
+		}
+		if len(body.Results) != 1 || !body.Results[0].Accepted {
+			t.Fatalf("batch %d results = %+v, want one accepted flag", i, body.Results)
+		}
+	}
+	assertSharedFlagSubject(t, e.sharedFlagSubjects(t), e.redGameboxID(t))
 }

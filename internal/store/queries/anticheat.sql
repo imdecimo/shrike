@@ -12,7 +12,7 @@ LIMIT $2;
 -- name: CountDistinctSubmittersForGameboxSince :one
 SELECT count(DISTINCT submitter_team_id)::int
 FROM flag_submissions
-WHERE event_id=$1 AND victim_gamebox_id=$2 AND is_valid AND created_at >= $3;
+WHERE event_id=$1 AND round_id=$2 AND victim_gamebox_id=$3 AND is_valid AND created_at >= $4;
 
 -- name: CountDistinctTeamsByIPSince :one
 SELECT count(DISTINCT submitter_team_id)::int

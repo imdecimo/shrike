@@ -38,8 +38,9 @@ type Result struct {
 	Points       int   `json:"points"`
 	RoundSeq     int32 `json:"round_seq"`
 	SubmissionID int64 `json:"submission_id"`
-	// VictimGameboxID is internal: it names the captured gamebox for the
-	// anti-cheat rules and must not widen the player-facing response.
+	// RoundID and VictimGameboxID are internal: they scope the anti-cheat rules
+	// and must not widen the player-facing response.
+	RoundID         int64 `json:"-"`
 	VictimGameboxID int64 `json:"-"`
 }
 
@@ -98,5 +99,5 @@ func (s *Service) Submit(ctx context.Context, ev db.Event, teamID int64, raw, ip
 		}
 		return Result{}, err
 	}
-	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq, SubmissionID: sub.ID, VictimGameboxID: gb.ID}, nil
+	return Result{Accepted: true, Points: points, RoundSeq: roundRow.Seq, RoundID: roundRow.ID, SubmissionID: sub.ID, VictimGameboxID: gb.ID}, nil
 }

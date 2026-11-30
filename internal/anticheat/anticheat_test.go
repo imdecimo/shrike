@@ -114,21 +114,21 @@ func TestSharedFlagAlertNeedsThreeTeams(t *testing.T) {
 	ctx := context.Background()
 	e.submit(t, e.teams[0], "10.0.0.1")
 	e.submit(t, e.teams[2], "10.0.0.2")
-	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "10.0.0.3"); err != nil {
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "10.0.0.3"); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	if n := alertCount(t, e, "shared_flag"); n != 0 {
 		t.Fatalf("2 teams should not alert, got %d", n)
 	}
 	e.submit(t, e.teams[1], "10.0.0.3")
-	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "10.0.0.3"); err != nil {
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "10.0.0.3"); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	if n := alertCount(t, e, "shared_flag"); n != 1 {
 		t.Fatalf("3 teams should alert once, got %d", n)
 	}
 	// 重复评估不产生第二行。
-	_ = e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "10.0.0.3")
+	_ = e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "10.0.0.3")
 	if n := alertCount(t, e, "shared_flag"); n != 1 {
 		t.Fatalf("dedupe failed, got %d", n)
 	}
@@ -139,7 +139,7 @@ func TestIPClusterAlert(t *testing.T) {
 	ctx := context.Background()
 	e.submit(t, e.teams[0], "203.0.113.9")
 	e.submit(t, e.teams[1], "203.0.113.9")
-	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "203.0.113.9"); err != nil {
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "203.0.113.9"); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	if n := alertCount(t, e, "ip_cluster"); n != 1 {
@@ -165,7 +165,7 @@ func TestSharedFlagWindowIgnoresStaleCaptures(t *testing.T) {
 	for i, teamID := range e.teams {
 		e.submitAt(t, teamID, fmt.Sprintf("10.0.0.%d", i+1), time.Now().Add(-time.Minute))
 	}
-	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "10.9.9.9"); err != nil {
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "10.9.9.9"); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	if n := alertCount(t, e, "shared_flag"); n != 0 {
@@ -179,7 +179,7 @@ func TestIPClusterWindowIgnoresStaleTeams(t *testing.T) {
 	// Two teams used the IP 31 minutes ago: outside the 30m window.
 	e.submitAt(t, e.teams[0], "198.51.100.9", time.Now().Add(-31*time.Minute))
 	e.submitAt(t, e.teams[1], "198.51.100.9", time.Now().Add(-31*time.Minute))
-	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "198.51.100.9"); err != nil {
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.roundID, 1, e.boxID, "198.51.100.9"); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	if n := alertCount(t, e, "ip_cluster"); n != 0 {

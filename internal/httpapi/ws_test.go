@@ -285,6 +285,30 @@ func TestWSConnectionCap(t *testing.T) {
 	}
 }
 
+func TestWSScreenConnectionCapIsPerIP(t *testing.T) {
+	_, _, _, h, eventID, _ := newWSEnvWithCfg(t, config.Config{AppEnv: "development", TrustProxy: true})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=round&token=screen-ws"
+	from := func(ip string) http.Header { return http.Header{"X-Forwarded-For": []string{ip}} }
+
+	// A screen token is shared, so one display IP may open the per-IP budget and
+	// no more; other display IPs keep their own budget.
+	for i := 0; i < wsMaxScreenConnections; i++ {
+		conn, status := dialWSHeader(t, srv, path, from("203.0.113.10"))
+		if conn == nil {
+			t.Fatalf("screen connection %d = status %d, want a successful handshake", i+1, status)
+		}
+	}
+	if conn, status := dialWSHeader(t, srv, path, from("203.0.113.10")); conn != nil || status != http.StatusTooManyRequests {
+		t.Fatalf("11th connection from one IP = %v status %d, want 429", conn, status)
+	}
+	conn, status := dialWSHeader(t, srv, path, from("203.0.113.11"))
+	if conn == nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("another IP = status %d, want a successful handshake", status)
+	}
+}
+
 func TestWSRejectsBadOrigin(t *testing.T) {
 	_, _, _, h, eventID, _ := newWSEnv(t)
 	path := "/api/ws?event_id=" + strconv.FormatInt(eventID, 10) + "&topics=scoreboard&token=screen-ws"

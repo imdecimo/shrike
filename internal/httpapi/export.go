@@ -125,12 +125,13 @@ func (h *Handlers) exportSubmissions(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(utf8BOM)
 	writer := csv.NewWriter(w)
 	_ = writer.Write(sanitizeCells(
-		[]string{"id", "round_seq", "submitter_team", "victim_team", "target", "points", "created_at"}))
+		[]string{"id", "round_seq", "submitter_team", "victim_team", "target", "points", "created_at", "ip"}))
 	for _, row := range rows {
 		cells := []string{
 			strconv.FormatInt(row.ID, 10), strconv.Itoa(int(row.RoundSeq)),
 			row.SubmitterTeamName, row.VictimTeamName, row.TargetName,
 			strconv.Itoa(int(row.Points)), row.CreatedAt.Time.UTC().Format(time.RFC3339),
+			row.Ip,
 		}
 		if err := writer.Write(sanitizeCells(cells)); err != nil {
 			h.log.Warn("csv export write failed", "kind", "submissions", "event_id", id, "error", err)

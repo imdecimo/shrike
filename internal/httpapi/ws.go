@@ -23,7 +23,10 @@ type wsMessage struct {
 	At    time.Time `json:"at"`
 }
 
-const wsMaxConnections = 5
+const (
+	wsMaxConnections       = 5
+	wsMaxScreenConnections = 10
+)
 
 // CheckOrigin is permissive because the handshake's origin is validated by
 // originAllowed before the upgrade.
@@ -61,13 +64,18 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 	}
 	since, _ := strconv.ParseUint(r.URL.Query().Get("since"), 10, 64)
 	var key string
+	limit := wsMaxConnections
 	if token := r.URL.Query().Get("token"); token != "" {
 		ev, err := h.q.GetEventByScreenToken(r.Context(), token)
 		if err != nil || ev.ID != eventID {
 			writeError(w, http.StatusUnauthorized, "bad_screen_token", "大屏凭证无效")
 			return
 		}
-		key = "screen:" + token + ":" + strconv.FormatInt(eventID, 10)
+		// A screen token is shared by every display, so the budget is per
+		// display IP rather than one global bucket that a single client could
+		// exhaust for all viewers.
+		key = "screen:" + token + ":" + strconv.FormatInt(eventID, 10) + ":" + h.clientIP(r)
+		limit = wsMaxScreenConnections
 	} else {
 		su, ok := sessionFrom(r.Context())
 		if !ok {
@@ -101,8 +109,8 @@ func (h *Handlers) ws(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "bad_origin", "来源不被允许")
 		return
 	}
-	if !h.wsConns.acquire(key, wsMaxConnections) {
-		writeError(w, http.StatusTooManyRequests, "too_many_connections", "该账号的连接数已达上限")
+	if !h.wsConns.acquire(key, limit) {
+		writeError(w, http.StatusTooManyRequests, "too_many_connections", "连接数已达上限")
 		return
 	}
 	defer h.wsConns.release(key)

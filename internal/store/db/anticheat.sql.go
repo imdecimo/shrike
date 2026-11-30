@@ -14,17 +14,23 @@ import (
 const countDistinctSubmittersForGameboxSince = `-- name: CountDistinctSubmittersForGameboxSince :one
 SELECT count(DISTINCT submitter_team_id)::int
 FROM flag_submissions
-WHERE event_id=$1 AND victim_gamebox_id=$2 AND is_valid AND created_at >= $3
+WHERE event_id=$1 AND round_id=$2 AND victim_gamebox_id=$3 AND is_valid AND created_at >= $4
 `
 
 type CountDistinctSubmittersForGameboxSinceParams struct {
 	EventID         int64              `json:"event_id"`
+	RoundID         int64              `json:"round_id"`
 	VictimGameboxID int64              `json:"victim_gamebox_id"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 func (q *Queries) CountDistinctSubmittersForGameboxSince(ctx context.Context, arg CountDistinctSubmittersForGameboxSinceParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countDistinctSubmittersForGameboxSince, arg.EventID, arg.VictimGameboxID, arg.CreatedAt)
+	row := q.db.QueryRow(ctx, countDistinctSubmittersForGameboxSince,
+		arg.EventID,
+		arg.RoundID,
+		arg.VictimGameboxID,
+		arg.CreatedAt,
+	)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err

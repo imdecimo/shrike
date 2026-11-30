@@ -27,6 +27,9 @@ func (h *Handlers) listAlerts(w http.ResponseWriter, r *http.Request) {
 	if !h.requireEventRole(w, r, id, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
+	if !h.requireEventExists(w, r, id) {
+		return
+	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
