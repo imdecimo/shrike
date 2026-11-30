@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -347,5 +348,60 @@ func TestPlayerBatchSubmissionEvaluatesAntiCheat(t *testing.T) {
 	}
 	if got := e.alertSubject(t, "ip_cluster"); got != "ip:192.0.2.1" {
 		t.Fatalf("ip_cluster subject = %q", got)
+	}
+}
+
+func TestPlayerSubmissionSharedFlagAlert(t *testing.T) {
+	e := newPlayerEnv(t)
+	ctx := context.Background()
+	submitters := []struct{ token, csrf string }{{e.blueTok, e.blueCSRF}}
+	for _, name := range []string{"Green", "Yellow"} {
+		token, csrf, userID := newTestUserSession(t, e.pool, e.q, name, "user")
+		var teamID int64
+		if err := e.pool.QueryRow(ctx,
+			`INSERT INTO teams (event_id,name,invite_code,status) VALUES ($1,$2,$3,'approved') RETURNING id`,
+			e.eventID, name, "inv-p-"+name).Scan(&teamID); err != nil {
+			t.Fatalf("insert %s team: %v", name, err)
+		}
+		if _, err := e.pool.Exec(ctx,
+			`INSERT INTO team_members (team_id,user_id,event_id,role) VALUES ($1,$2,$3,'captain')`,
+			teamID, userID, e.eventID); err != nil {
+			t.Fatalf("insert %s member: %v", name, err)
+		}
+		submitters = append(submitters, struct{ token, csrf string }{token, csrf})
+	}
+	// Blue, Green and Yellow capture Red's flag in quick succession.
+	for i, s := range submitters {
+		rec := postJSONCSRF(t, e.h, "/api/submissions", s.token, s.csrf, map[string]any{"flag": e.redFlag})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("submit %d status = %d body = %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	var redBoxID int64
+	if err := e.pool.QueryRow(ctx,
+		`SELECT g.id FROM gameboxes g JOIN teams t ON t.id=g.team_id WHERE g.event_id=$1 AND t.name='Red'`,
+		e.eventID).Scan(&redBoxID); err != nil {
+		t.Fatalf("red gamebox: %v", err)
+	}
+	rows, err := e.pool.Query(ctx,
+		`SELECT subject FROM anti_cheat_alerts WHERE event_id=$1 AND rule='shared_flag'`, e.eventID)
+	if err != nil {
+		t.Fatalf("query alerts: %v", err)
+	}
+	defer rows.Close()
+	var subjects []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			t.Fatalf("scan alert: %v", err)
+		}
+		subjects = append(subjects, subject)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("alerts: %v", err)
+	}
+	want := fmt.Sprintf("flag:1:%d", redBoxID)
+	if len(subjects) != 1 || subjects[0] != want {
+		t.Fatalf("shared_flag subjects = %v, want [%s]", subjects, want)
 	}
 }

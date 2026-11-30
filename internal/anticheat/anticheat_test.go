@@ -2,15 +2,20 @@ package anticheat
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/store/storetest"
 )
 
 type env struct {
+	pool    *pgxpool.Pool
 	q       *db.Queries
 	svc     *Service
 	eventID int64
@@ -58,7 +63,7 @@ func newEnv(t *testing.T) env {
 		eventID, teams[1], targetID).Scan(&boxID); err != nil {
 		t.Fatalf("gamebox: %v", err)
 	}
-	return env{q: q, svc: New(q, slog.New(slog.NewTextHandler(io.Discard, nil))),
+	return env{pool: pool, q: q, svc: New(q, slog.New(slog.NewTextHandler(io.Discard, nil))),
 		eventID: eventID, roundID: roundID, boxID: boxID, teams: teams}
 }
 
@@ -69,6 +74,23 @@ func (e env) submit(t *testing.T, teamID int64, ip string) {
 		VictimGameboxID: e.boxID, FlagHash: []byte{1, 2}, Points: 10, Ip: ip,
 	}); err != nil {
 		t.Fatalf("submission: %v", err)
+	}
+}
+
+// submitAt inserts a submission and backdates it: InsertFlagSubmission has no
+// created_at parameter, so the time window is exercised through the column.
+func (e env) submitAt(t *testing.T, teamID int64, ip string, at time.Time) {
+	t.Helper()
+	sub, err := e.q.InsertFlagSubmission(context.Background(), db.InsertFlagSubmissionParams{
+		EventID: e.eventID, RoundID: e.roundID, SubmitterTeamID: teamID,
+		VictimGameboxID: e.boxID, FlagHash: []byte{1, 2}, Points: 10, Ip: ip,
+	})
+	if err != nil {
+		t.Fatalf("submission: %v", err)
+	}
+	if _, err := e.pool.Exec(context.Background(),
+		`UPDATE flag_submissions SET created_at=$1 WHERE id=$2`, at, sub.ID); err != nil {
+		t.Fatalf("backdate: %v", err)
 	}
 }
 
@@ -132,5 +154,35 @@ func TestThreshold(t *testing.T) {
 	}
 	if _, _, limit := threshold([]int{5}); limit != 0 {
 		t.Fatalf("single team should not set a threshold: %v", limit)
+	}
+}
+
+func TestSharedFlagWindowIgnoresStaleCaptures(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	// Three distinct teams captured the box a minute ago: outside the 10s
+	// window, so the shared-flag rule must not fire.
+	for i, teamID := range e.teams {
+		e.submitAt(t, teamID, fmt.Sprintf("10.0.0.%d", i+1), time.Now().Add(-time.Minute))
+	}
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "10.9.9.9"); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if n := alertCount(t, e, "shared_flag"); n != 0 {
+		t.Fatalf("stale captures should not alert, got %d", n)
+	}
+}
+
+func TestIPClusterWindowIgnoresStaleTeams(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	// Two teams used the IP 31 minutes ago: outside the 30m window.
+	e.submitAt(t, e.teams[0], "198.51.100.9", time.Now().Add(-31*time.Minute))
+	e.submitAt(t, e.teams[1], "198.51.100.9", time.Now().Add(-31*time.Minute))
+	if err := e.svc.EvaluateSubmission(ctx, e.eventID, e.boxID, 1, "198.51.100.9"); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if n := alertCount(t, e, "ip_cluster"); n != 0 {
+		t.Fatalf("stale IP reuse should not alert, got %d", n)
 	}
 }

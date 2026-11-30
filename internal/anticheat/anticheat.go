@@ -5,6 +5,7 @@ package anticheat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -53,34 +54,35 @@ func (s *Service) insert(ctx context.Context, eventID int64, rule, subject strin
 //   - the submitting IP has been used by >=2 distinct teams in 30m.
 func (s *Service) EvaluateSubmission(ctx context.Context, eventID, victimGameboxID int64, roundSeq int32, ip string) error {
 	now := time.Now()
-	since := now.Add(-10 * time.Second)
 	count, err := s.q.CountDistinctSubmittersForGameboxSince(ctx, db.CountDistinctSubmittersForGameboxSinceParams{
-		EventID: eventID, VictimGameboxID: victimGameboxID, CreatedAt: pgtypeTime(since),
+		EventID: eventID, VictimGameboxID: victimGameboxID, CreatedAt: pgtypeTime(now.Add(-10 * time.Second)),
 	})
 	if err != nil {
 		return err
 	}
+	var errs []error
 	if count >= 3 {
 		subject := fmt.Sprintf("flag:%d:%d", roundSeq, victimGameboxID)
 		if err := s.insert(ctx, eventID, "shared_flag", subject, alertDetail{Teams: int(count)}); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
 	if ip == "" {
-		return nil
+		return errors.Join(errs...)
 	}
-	since = now.Add(-30 * time.Minute)
 	teams, err := s.q.CountDistinctTeamsByIPSince(ctx, db.CountDistinctTeamsByIPSinceParams{
-		EventID: eventID, Ip: ip, CreatedAt: pgtypeTime(since),
+		EventID: eventID, Ip: ip, CreatedAt: pgtypeTime(now.Add(-30 * time.Minute)),
 	})
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	if teams >= 2 {
-		return s.insert(ctx, eventID, "ip_cluster",
-			"ip:"+ip, map[string]any{"teams": teams, "ip": ip})
+		if err := s.insert(ctx, eventID, "ip_cluster",
+			"ip:"+ip, map[string]any{"teams": teams, "ip": ip}); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // threshold returns mean, population stddev and mean+3σ for the counts. Fewer
