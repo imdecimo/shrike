@@ -114,6 +114,7 @@ func main() {
 		logger.Error("flag keyring failed", "error", err)
 		os.Exit(1)
 	}
+	antiCheatService := anticheat.New(queries, logger)
 	roundEngine := round.New(round.Config{
 		Pool: pool, Logger: logger, Gameboxes: gameboxService,
 		Keyring: keyring, CheckerDir: cfg.CheckerDir, PublicHost: cfg.PublicHost,
@@ -122,9 +123,9 @@ func main() {
 		CheckGlobalConcurrency:    64,
 		CheckPerTargetConcurrency: 4,
 		Publisher:                 publisher,
+		Alerts:                    antiCheatService,
 	})
 	submissionService := submission.NewService(queries, keyring)
-	antiCheatService := anticheat.New(queries, logger)
 
 	handler := httpapi.New(httpapi.Deps{
 		Cfg:         cfg,

@@ -70,6 +70,7 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 	if err := e.persistSnapshots(ctx, roundRow, result); err != nil {
 		return err
 	}
+	e.evaluateAlerts(ctx, p.EventID, roundRow.ID)
 	e.publishRound(ctx, p.EventID)
 	e.publishScoreboard(ctx, ev, roundRow)
 	e.publishSettledSubmissions(ctx, roundRow)
@@ -80,6 +81,15 @@ func (e *Engine) HandleSettleJob(ctx context.Context, payload json.RawMessage) e
 		"seq": roundRow.Seq, "teams": len(result.Teams),
 	})
 	return nil
+}
+
+func (e *Engine) evaluateAlerts(ctx context.Context, eventID, roundID int64) {
+	if e.alerts == nil {
+		return
+	}
+	if err := e.alerts.EvaluateRound(ctx, eventID, roundID); err != nil {
+		e.log.Warn("anti-cheat round evaluation failed", "event_id", eventID, "round_id", roundID, "error", err)
+	}
 }
 
 // scheduleNextRound marks the round settled and chains its successor in one

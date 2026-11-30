@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/checker"
 	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/flag"
@@ -34,6 +35,7 @@ type Config struct {
 	CheckGlobalConcurrency    int
 	CheckPerTargetConcurrency int
 	Publisher                 *realtime.Publisher
+	Alerts                    *anticheat.Service
 }
 
 type Engine struct {
@@ -48,6 +50,7 @@ type Engine struct {
 	settleTimeout time.Duration
 	limiter       *checker.Limiter
 	pub           *realtime.Publisher
+	alerts        *anticheat.Service
 }
 
 func New(cfg Config) *Engine {
@@ -66,7 +69,7 @@ func New(cfg Config) *Engine {
 		checkerDir: cfg.CheckerDir, publicHost: cfg.PublicHost,
 		checkTimeout: cfg.CheckTimeout, settleTimeout: cfg.SettleTimeout,
 		limiter: checker.NewLimiter(cfg.CheckGlobalConcurrency, cfg.CheckPerTargetConcurrency),
-		pub:     cfg.Publisher,
+		pub:     cfg.Publisher, alerts: cfg.Alerts,
 	}
 }
 
