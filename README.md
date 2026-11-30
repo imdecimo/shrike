@@ -391,6 +391,8 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - 验收 6/7：权限矩阵测试（`TestSecurityMatrix`、`TestPlayerOwnFlagVisibility`）与审计复盘（`TestAuditReplayResetAdjustRecompute`、`docs/audit-replay.md`）。
 - 安全说明见 [docs/security.md](docs/security.md)；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。
 
+演练赛（M6）步骤与验收 1–4：见 [docs/rehearsal.md](docs/rehearsal.md)。
+
 ## 检查
 
 ```bash
