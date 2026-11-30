@@ -267,3 +267,16 @@ export type Overview = {
   checks: { ok: number; mumble: number; down: number; error: number; total: number }
   submissions: { total: number; last_minute: number }
 }
+
+export type AuditEntry = {
+  id: number
+  actor_user_id: number | null
+  actor_username: string
+  event_id: number | null
+  action: string
+  target_type: string
+  target_id: string
+  detail: Record<string, unknown>
+  ip: string
+  created_at: string
+}

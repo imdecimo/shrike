@@ -12,6 +12,7 @@ import type {
   EventStatus,
   PreflightReport as PreflightReportData,
 } from '@/lib/types'
+import { AuditPanel } from './AuditPanel'
 import { EventSettings } from './EventSettings'
 import { EventTabs } from './EventTabs'
 import { PreflightReport } from './PreflightReport'
@@ -361,6 +362,7 @@ export function EventDetailPage() {
           />
         }
         staffPanel={<StaffPanel eventId={event.id} />}
+        auditPanel={<AuditPanel eventId={event.id} />}
       />
     </section>
   )

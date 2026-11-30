@@ -3,13 +3,14 @@ import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import type { Event } from '@/lib/types'
 
-type TabKey = 'overview' | 'targets' | 'teams' | 'staff'
+type TabKey = 'overview' | 'targets' | 'teams' | 'staff' | 'audit'
 
 const tabItems: { key: TabKey; label: string }[] = [
   { key: 'overview', label: '概览' },
   { key: 'targets', label: '靶机' },
   { key: 'teams', label: '队伍' },
   { key: 'staff', label: 'Staff' },
+  { key: 'audit', label: '审计' },
 ]
 
 const registrationLabels: Record<Event['registration_mode'], string> = {
@@ -70,6 +71,7 @@ type EventTabsProps = {
   targetsPanel?: ReactNode
   teamsPanel?: ReactNode
   staffPanel?: ReactNode
+  auditPanel?: ReactNode
 }
 
 export function EventTabs({
@@ -78,6 +80,7 @@ export function EventTabs({
   targetsPanel,
   teamsPanel,
   staffPanel,
+  auditPanel,
 }: EventTabsProps) {
   const [tabState, setTabState] = useState<{ eventId: number; tab: TabKey }>({
     eventId: event.id,
@@ -151,6 +154,14 @@ export function EventTabs({
               <PanelPlaceholder
                 title="暂无 Staff"
                 description="Staff 管理面板将在后续任务中接入。"
+              />
+            ))
+          : null}
+        {activeTab === 'audit'
+          ? (auditPanel ?? (
+              <PanelPlaceholder
+                title="暂无审计记录"
+                description="审计日志面板将在后续任务中接入。"
               />
             ))
           : null}
