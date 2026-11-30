@@ -391,6 +391,13 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - 验收 6/7：权限矩阵测试（`TestSecurityMatrix`、`TestPlayerOwnFlagVisibility`）与审计复盘（`TestAuditReplayResetAdjustRecompute`、`docs/audit-replay.md`）。
 - 安全说明见 [docs/security.md](docs/security.md)；Playwright E2E、k6 压测与演练验收归 Plan 5C/M6。
 
+### M5 E2E 与压测（Plan 5C）
+
+- Playwright E2E：`pnpm -C web test:e2e`（fake 运行时 + 独立 `shrike_e2e` 库），覆盖建赛→导入队伍→开赛→提交→榜单→结束导出。
+- k6 压测：`deploy/loadtest/k6.js`，`SCALE=smoke|full`；阈值与基线见 [docs/loadtest.md](docs/loadtest.md)。
+- 验收 5：提交 p95 < 200ms、WS 快照 p95 < 500ms；广播分发用 `BenchmarkHubPublishFanout` 记录。
+- 验收 6/7 已在 Plan 5B 完成；M6 演练见 [docs/rehearsal.md](docs/rehearsal.md)。
+
 演练赛（M6）步骤与验收 1–4：见 [docs/rehearsal.md](docs/rehearsal.md)。
 
 ## 检查
