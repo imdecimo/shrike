@@ -373,12 +373,14 @@ UI 的隐藏只是提示：referee 若直接调用结束赛事、对账、拉起
 
 ## M5 运维就绪（Plan 5A）
 
+本阶段交付审计查看、CSV 导出、备份恢复、doctor 迁移/备份检查与部署文档；反作弊、E2E、压测与演练验收归 Plan 5B/M6。
+
 ### M5 验收记录（Plan 5A）
 
 - 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事详情「审计」页签。
 - 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
-- 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库恢复演练通过（events/users 计数一致）。
-- 自检：`platform doctor` 增加迁移版本与备份目录检查。
+- 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。
+- 自检：`platform doctor` 增加迁移版本检查与备份目录检查（仅在设置 BACKUP_DIR 时检查备份目录）。
 - 边界：反作弊告警、Playwright E2E、k6 压测与演练赛验收在 Plan 5B / M6。
 
 ## 检查
