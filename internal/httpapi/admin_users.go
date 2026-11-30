@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -21,6 +22,14 @@ import (
 func isUsernameTaken(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_username_key"
+}
+
+type adminUserRow struct {
+	ID        int64     `json:"id"`
+	Username  string    `json:"username"`
+	Role      string    `json:"role"`
+	Disabled  bool      `json:"disabled"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type adminCreateUserRequest struct {
@@ -155,4 +164,25 @@ func (h *Handlers) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 	su, _ := sessionFrom(r.Context())
 	h.audit(r, &su.UserID, "admin.user.password_reset", "user", strconv.FormatInt(id, 10), nil)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handlers) adminListUsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.q.ListUsers(r.Context())
+	if err != nil {
+		h.log.Error("admin list users failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
+		return
+	}
+	out := make([]adminUserRow, 0, len(rows))
+	for _, row := range rows {
+		var created time.Time
+		if row.CreatedAt.Valid {
+			created = row.CreatedAt.Time
+		}
+		out = append(out, adminUserRow{
+			ID: row.ID, Username: row.Username, Role: row.GlobalRole,
+			Disabled: row.Disabled, CreatedAt: created,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }

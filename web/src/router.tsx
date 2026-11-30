@@ -7,7 +7,9 @@ import { EventDetailPage } from './pages/admin/EventDetailPage'
 import { EventLivePage } from './pages/admin/EventLivePage'
 import { EventsPage } from './pages/admin/EventsPage'
 import { LoginPage } from './pages/LoginPage'
+import { PasswordPage } from './pages/PasswordPage'
 import { RegisterPage } from './pages/RegisterPage'
+import { UsersPage } from './pages/admin/UsersPage'
 import { PlayPage } from './pages/play/PlayPage'
 import { PlayScoreboardPage } from './pages/play/PlayScoreboardPage'
 import { PlayTeamPage } from './pages/play/PlayTeamPage'
@@ -76,6 +78,18 @@ const adminRoute = createRoute({
   component: AdminPage,
 })
 
+const adminUsersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/users',
+  component: UsersPage,
+})
+
+const passwordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/account/password',
+  component: PasswordPage,
+})
+
 const adminEventsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/events',
@@ -125,6 +139,7 @@ export const router = createRouter({
     registerRoute,
     setupRoute,
     adminRoute,
+    adminUsersRoute,
     adminEventsRoute,
     adminEventDetailRoute,
     adminEventLiveRoute,
@@ -132,6 +147,7 @@ export const router = createRouter({
     playRoute,
     playTeamRoute,
     playScoreboardRoute,
+    passwordRoute,
   ]),
 })
 

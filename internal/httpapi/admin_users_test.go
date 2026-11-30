@@ -298,3 +298,46 @@ func TestAdminWritesAuditRows(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminListsUsers(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	token, csrf, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	h := New(Deps{Cfg: config.Config{AppEnv: "development"}, Pool: pool, Queries: q})
+
+	body := map[string]string{"username": "alice", "password": "alice-password-123", "role": "user"}
+	if rec := doSessionRequest(t, h, http.MethodPost, "/api/admin/users", body, token, csrf); rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec := doSessionRequest(t, h, http.MethodGet, "/api/admin/users", nil, token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Users []struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+			Role     string `json:"role"`
+			Disabled bool   `json:"disabled"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(resp.Users) != 2 {
+		t.Fatalf("users = %+v, want root and alice", resp.Users)
+	}
+	seen := map[string]string{}
+	for _, u := range resp.Users {
+		seen[u.Username] = u.Role
+	}
+	if seen["root"] != "platform_admin" || seen["alice"] != "user" {
+		t.Fatalf("roles = %+v", seen)
+	}
+
+	memberToken, memberCSRF, _ := newTestUserSession(t, pool, q, "member", "user")
+	if rec := doSessionRequest(t, h, http.MethodGet, "/api/admin/users", nil, memberToken, memberCSRF); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin list status = %d, want 403", rec.Code)
+	}
+}

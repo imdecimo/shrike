@@ -290,3 +290,11 @@ export type AlertView = {
   detail: Record<string, unknown>
   created_at: string
 }
+
+export type AdminUser = {
+  id: number
+  username: string
+  role: 'user' | 'platform_admin'
+  disabled: boolean
+  created_at: string
+}

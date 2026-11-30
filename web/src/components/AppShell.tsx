@@ -47,6 +47,11 @@ export function Root() {
             <Link to="/admin/events" className={navLinkClass}>
               赛事
             </Link>
+            {me.data?.user.role === 'platform_admin' ? (
+              <Link to="/admin/users" className={navLinkClass}>
+                用户
+              </Link>
+            ) : null}
             <Link to="/play" className={navLinkClass}>
               我的比赛
             </Link>
@@ -61,6 +66,9 @@ export function Root() {
             {me.data ? (
               <>
                 <span>{me.data.user.username}</span>
+                <Link to="/account/password" className="text-cyan-300 hover:underline">
+                  修改密码
+                </Link>
                 <Button variant="ghost" size="sm" onClick={() => void logout()} disabled={loggingOut}>
                   退出登录
                 </Button>

@@ -101,6 +101,7 @@ func New(deps Deps) http.Handler {
 		r.Get("/me/submissions", h.requireSession(h.mySubmissions))
 
 		r.Route("/admin", func(r chi.Router) {
+			r.Get("/users", h.requireAdmin(h.adminListUsers))
 			r.Post("/users", h.requireAdmin(h.adminCreateUser))
 			r.Patch("/users/{id}", h.requireAdmin(h.adminUpdateUser))
 			r.Post("/users/{id}/reset-password", h.requireAdmin(h.adminResetPassword))
