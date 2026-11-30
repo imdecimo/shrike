@@ -15,6 +15,7 @@ import type {
 import { AuditPanel } from './AuditPanel'
 import { EventSettings } from './EventSettings'
 import { EventTabs } from './EventTabs'
+import { ExportButtons } from './ExportButtons'
 import { PreflightReport } from './PreflightReport'
 import { StaffPanel } from './StaffPanel'
 import { TargetsPanel } from './TargetsPanel'
@@ -254,6 +255,7 @@ export function EventDetailPage() {
               >
                 进入实时运维台 →
               </Link>
+              <ExportButtons eventId={event.id} />
             </div>
             <p className="text-sm text-slate-400">
               赛事 #{event.id} · 创建于{' '}
