@@ -40,18 +40,32 @@ func eventIDPtr(v pgtype.Int8) *int64 {
 	return &id
 }
 
-func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
-	limit := 50
+type auditQuery struct {
+	limit    int
+	beforeID int64
+	action   string
+}
+
+func parseAuditQuery(w http.ResponseWriter, r *http.Request) (auditQuery, bool) {
+	params := auditQuery{limit: 50}
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 || parsed > 200 {
 			writeError(w, http.StatusBadRequest, "bad_limit", "limit 需在 1–200")
-			return
+			return params, false
 		}
-		limit = parsed
+		params.limit = parsed
 	}
-	beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
-	action := r.URL.Query().Get("action")
+	params.beforeID, _ = strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
+	params.action = r.URL.Query().Get("action")
+	return params, true
+}
+
+func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
+	params, ok := parseAuditQuery(w, r)
+	if !ok {
+		return
+	}
 
 	rawEvent := r.URL.Query().Get("event_id")
 	if rawEvent == "" {
@@ -61,7 +75,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows, err := h.q.ListAuditLogs(r.Context(), db.ListAuditLogsParams{
-			Action: action, BeforeID: beforeID, RowLimit: int32(limit),
+			Action: params.action, BeforeID: params.beforeID, RowLimit: int32(params.limit),
 		})
 		if err != nil {
 			h.log.Error("list audit logs failed", "error", err)
@@ -77,7 +91,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 				Detail: json.RawMessage(row.Detail), IP: row.Ip, CreatedAt: row.CreatedAt.Time,
 			})
 		}
-		writeAuditPage(w, out, limit)
+		writeAuditPage(w, out, params.limit)
 		return
 	}
 
@@ -86,6 +100,24 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_event_id", "赛事 ID 不合法")
 		return
 	}
+	h.listEventAudit(w, r, eventID, params)
+}
+
+// eventAudit serves the nested route GET /api/admin/events/{id}/audit. It is
+// the same read as /api/admin/audit?event_id=, just addressed under the event.
+func (h *Handlers) eventAudit(w http.ResponseWriter, r *http.Request) {
+	eventID, ok := eventIDParam(w, r)
+	if !ok {
+		return
+	}
+	params, ok := parseAuditQuery(w, r)
+	if !ok {
+		return
+	}
+	h.listEventAudit(w, r, eventID, params)
+}
+
+func (h *Handlers) listEventAudit(w http.ResponseWriter, r *http.Request, eventID int64, params auditQuery) {
 	if !h.requireEventRole(w, r, eventID, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
@@ -93,7 +125,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := h.q.ListEventAuditLogs(r.Context(), db.ListEventAuditLogsParams{
-		EventID: eventID, Action: action, BeforeID: beforeID, RowLimit: int32(limit),
+		EventID: eventID, Action: params.action, BeforeID: params.beforeID, RowLimit: int32(params.limit),
 	})
 	if err != nil {
 		h.log.Error("list audit logs failed", "event_id", eventID, "error", err)
@@ -109,7 +141,7 @@ func (h *Handlers) auditLog(w http.ResponseWriter, r *http.Request) {
 			Detail: json.RawMessage(row.Detail), IP: row.Ip, CreatedAt: row.CreatedAt.Time,
 		})
 	}
-	writeAuditPage(w, out, limit)
+	writeAuditPage(w, out, params.limit)
 }
 
 func writeAuditPage(w http.ResponseWriter, entries []auditEntryView, limit int) {

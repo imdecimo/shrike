@@ -378,6 +378,7 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 ### M5 验收记录（Plan 5A）
 
 - 审计：`GET /api/admin/audit`（按赛事/动作/游标）；赛事详情「审计」页签。
+- 审计复盘步骤见 [docs/audit-replay.md](docs/audit-replay.md)。
 - 导出：`/api/admin/events/:id/export/{scores,submissions,audit}.csv`，UTF-8 BOM，导出动作写审计。
 - 备份：`deploy/backup.sh`（`--dry-run` 可预演），恢复流程见 `docs/backup-restore.md`；开发库为空，另在 scratch 库做了带数据演练：users/events/teams/audit_logs 计数一致，schema_migrations 为 5 且 dirty=f。
 - 自检：`platform doctor` 增加迁移版本检查与备份目录检查（仅在设置 BACKUP_DIR 时检查备份目录）。

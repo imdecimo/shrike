@@ -460,7 +460,7 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		s.failGamebox(gameboxID, err)
 		return false, err
 	}
-	s.audit(gb.EventID, gameboxID, "gamebox.created", map[string]any{
+	s.audit(gb.EventID, gameboxID, nil, "gamebox.created", map[string]any{
 		"container_id": handle.ContainerID,
 		"host_port":    handle.HostPort,
 	})
@@ -564,19 +564,26 @@ func (s *Service) failGamebox(gameboxID int64, cause error) {
 	s.log.Warn("gamebox operation failed", "gamebox_id", gameboxID, "error", cause)
 }
 
-func (s *Service) audit(eventID, gameboxID int64, action string, detail any) {
+// audit records a gamebox lifecycle row. actor is nil for background work
+// (jobs, provisioning) and the acting user for request-driven operations.
+func (s *Service) audit(eventID, gameboxID int64, actor *int64, action string, detail any) {
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		raw = []byte(`{"error":"detail_marshal_failed"}`)
 	}
 	ctx, cancel := finalizeContext()
 	defer cancel()
+	var actorID pgtype.Int8
+	if actor != nil {
+		actorID = pgtype.Int8{Int64: *actor, Valid: true}
+	}
 	err = s.q.InsertEventAuditLog(ctx, db.InsertEventAuditLogParams{
-		EventID:    pgtype.Int8{Int64: eventID, Valid: true},
-		Action:     action,
-		TargetType: pgtype.Text{String: "gamebox", Valid: true},
-		TargetID:   pgtype.Text{String: strconv.FormatInt(gameboxID, 10), Valid: true},
-		Detail:     raw,
+		ActorUserID: actorID,
+		EventID:     pgtype.Int8{Int64: eventID, Valid: true},
+		Action:      action,
+		TargetType:  pgtype.Text{String: "gamebox", Valid: true},
+		TargetID:    pgtype.Text{String: strconv.FormatInt(gameboxID, 10), Valid: true},
+		Detail:      raw,
 	})
 	if err != nil {
 		s.log.Error("gamebox audit insert failed", "event_id", eventID, "gamebox_id", gameboxID, "error", err)
@@ -680,7 +687,7 @@ type ResetResult struct {
 	OldPort     *int32 `json:"old_port,omitempty"`
 }
 
-func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, error) {
+func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (ResetResult, error) {
 	unlockReset, ok := s.tryLockReset(gameboxID)
 	if !ok {
 		return ResetResult{}, ErrBusy
@@ -802,7 +809,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64) (ResetResult, erro
 	if oldPort > 0 {
 		result.OldPort = &oldPort
 	}
-	s.audit(claimed.EventID, claimed.ID, "gamebox.reset", map[string]any{
+	s.audit(claimed.EventID, claimed.ID, actor, "gamebox.reset", map[string]any{
 		"old_container_id": textFrom(claimed.ContainerID),
 		"new_container_id": handle.ContainerID,
 		"old_port":         oldPort,

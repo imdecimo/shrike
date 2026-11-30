@@ -36,7 +36,7 @@ func TestResetReusesPortAndReplacesContainer(t *testing.T) {
 	svc := newTestService(pool, fake, PortPool{Start: 19120, End: 19130})
 	before := provisionOneBox(t, svc, eventID)
 
-	res, err := svc.Reset(context.Background(), before.ID)
+	res, err := svc.Reset(context.Background(), before.ID, nil)
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestResetReallocatesWhenPortIsBusy(t *testing.T) {
 	}
 	defer func() { _ = ln.Close() }()
 
-	res, err := svc.Reset(context.Background(), before.ID)
+	res, err := svc.Reset(context.Background(), before.ID, nil)
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestResetConcurrentOnlyOneWins(t *testing.T) {
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, err := svc.Reset(context.Background(), before.ID)
+			_, err := svc.Reset(context.Background(), before.ID, nil)
 			errs <- err
 		}()
 	}
@@ -120,7 +120,7 @@ func TestResetRejectsCreatingGamebox(t *testing.T) {
 		`UPDATE gameboxes SET status='creating' WHERE id=$1`, box.ID); err != nil {
 		t.Fatalf("mark creating: %v", err)
 	}
-	if _, err := svc.Reset(context.Background(), box.ID); !errors.Is(err, ErrBusy) {
+	if _, err := svc.Reset(context.Background(), box.ID, nil); !errors.Is(err, ErrBusy) {
 		t.Fatalf("reset creating box error = %v, want ErrBusy", err)
 	}
 }
@@ -269,7 +269,7 @@ func TestResetEventArchivedAfterClaimMarksError(t *testing.T) {
 
 	errs := make(chan error, 1)
 	go func() {
-		_, err := svc.Reset(context.Background(), box.ID)
+		_, err := svc.Reset(context.Background(), box.ID, nil)
 		errs <- err
 	}()
 

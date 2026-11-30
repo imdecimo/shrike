@@ -419,7 +419,7 @@ func (h *Handlers) selfResetGamebox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	result, err := h.gameboxes.Reset(r.Context(), gameboxID)
+	result, err := h.gameboxes.Reset(r.Context(), gameboxID, &su.UserID)
 	switch {
 	case errors.Is(err, gamebox.ErrBusy):
 		writeError(w, http.StatusConflict, "gamebox_busy", "实例正在创建或重置，请稍后再试")

@@ -140,7 +140,8 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 	if !h.requireEventRole(w, r, gb.EventID, eventRolePlatformRoot, eventRoleAdmin, eventRoleReferee) {
 		return
 	}
-	result, err := h.gameboxes.Reset(r.Context(), gameboxID)
+	su, _ := sessionFrom(r.Context())
+	result, err := h.gameboxes.Reset(r.Context(), gameboxID, &su.UserID)
 	switch {
 	case errors.Is(err, gamebox.ErrBusy):
 		writeError(w, http.StatusConflict, "gamebox_busy", "实例正在创建或重置，请稍后再试")
@@ -159,9 +160,8 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	su, _ := sessionFrom(r.Context())
 	h.auditEvent(r, &su.UserID, gb.EventID, "gamebox.reset_requested", map[string]any{
-		"gamebox_id": gameboxID, "port_changed": result.PortChanged, "host_port": result.HostPort,
+		"gamebox_id": gameboxID, "self": false, "port_changed": result.PortChanged, "host_port": result.HostPort,
 	})
 	writeJSON(w, http.StatusOK, result)
 }
