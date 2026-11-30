@@ -397,7 +397,7 @@ M5 运维部分（5A）已完成：审计查看、CSV 导出、备份恢复、do
 - Playwright E2E：`pnpm -C web test:e2e`（fake 运行时 + 独立 `shrike_e2e` 库），覆盖建赛→导入队伍→开赛→提交→榜单→结束导出。
 - k6 压测：`deploy/loadtest/k6.js`，`SCALE=smoke|full`；阈值与基线见 [docs/loadtest.md](docs/loadtest.md)。
 - 验收 5：提交 p95 < 200ms、WS 快照 p95 < 500ms；广播分发用 `BenchmarkHubPublishFanout` 记录。
-- 验收 6/7 已在 Plan 5B 完成；M6 演练见 [docs/rehearsal.md](docs/rehearsal.md)。
+- 验收 6/7 已在 Plan 5B 完成；M6 验收 1–4 已按 [docs/rehearsal.md](docs/rehearsal.md) 完成一次本机演练（10 队 × 2 靶机 × 3 回合，2026-12-01），记录见该文档。
 
 前置：E2E 脚本覆盖 `E2E_ADMIN_DSN` / `E2E_DATABASE_URL`，默认连 `localhost:55432`；若用仓库默认的 `make db-up`（5432），先导出：
 

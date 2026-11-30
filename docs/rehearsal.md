@@ -81,14 +81,20 @@ docker compose -f deploy/docker-compose.yml restart platform
 - 容器状态与 DB 一致（运维台矩阵与重启后 `docker ps -a` 对照）。
 - 判定：分数、回合状态、容器状态三者在重启前后一致（以重启前留存的对照数据逐项比较）。
 
+## 实测记录（2026-12-01，本机 12 核/15 GiB，Docker 29.10）
+
+- 环境：`deploy/docker-compose.yml`，`PUBLIC_DOMAIN=localhost`（Caddy 内部 CA），10 队 × 2 靶机（busybox httpd，`/flag` 由平台写入），回合 120s。
+- 偏差：`docker compose build` 在本机因镜像内 pnpm 拉取停滞，改用宿主机构建前端与 `platform` 二进制后打包为同名镜像，再 `up -d --no-build` 启动；平台与检查器行为不受影响。建赛与导入通过管理 API 完成（与 UI 同后端），未逐页操作浏览器。
+- 计时：预先构建镜像，从 platform 容器创建到「开始比赛」25s。
+
 ## 记录表
 
 | 项 | 结果 | 备注 |
 |---|---|---|
-| 验收 1：开赛耗时 | 待填 | 是否含构建、起止时间 |
-| 验收 2：分数核对 | 待填 | 3 回合逐队核对方式（导出/psql） |
-| 验收 3：kill 后防守分/恢复 | 待填 | 重置后是否 `port_changed` |
-| 验收 4：重启后一致性 | 待填 | 重启前后对照数据 |
+| 验收 1：开赛耗时 | 25s（预构建；10 队/2 靶机/3 回合，120s/回合） | 建赛→导入→预检→待开赛→开始，API 驱动 |
+| 验收 2：分数核对 | 3 回合 × 10 队一致；每队每回合攻击 50、防守 60，累计 330 | 每回合 psql 核对 `score_snapshots`；第 3 回合 Team01 防守 30（web 靶机 down） |
+| 验收 3：kill 后防守分/恢复 | kill 后 Docker `Exited (137)`，下回合 web 防守 0（该队防守 30）；未自动复活；重置后 running，`port_changed=false`，端口 20000 | 运维台重置 |
+| 验收 4：重启后一致性 | 第 3 回合中 restart platform，1.4s 恢复；rounds=3、settled=3、每回合 10 条快照、累计=各回合之和；20/20 容器 running 与 DB 一致 | 重启前后对照 rounds/gameboxes |
 
 ## 失败处理
 
