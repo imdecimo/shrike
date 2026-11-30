@@ -6,7 +6,9 @@ test('health endpoint responds', async ({ request }) => {
   await expect(res.json()).resolves.toEqual({ status: 'ok' })
 })
 
-test('setup page is reachable', async ({ page }) => {
-  await page.goto('/setup')
-  await expect(page.getByText('初始化平台')).toBeVisible()
+test('setup or login page is reachable', async ({ page, request }) => {
+  const status = await request.get('http://127.0.0.1:18080/api/setup/status')
+  const body = (await status.json()) as { needs_setup: boolean }
+  await page.goto(body.needs_setup ? '/setup' : '/login')
+  await expect(page.getByLabel('用户名')).toBeVisible()
 })

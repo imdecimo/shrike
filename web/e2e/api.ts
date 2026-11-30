@@ -1,4 +1,5 @@
-import { APIRequestContext, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
+import type { APIRequestContext } from '@playwright/test'
 
 export const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:18080'
 const BOOTSTRAP_TOKEN = 'e2e-bootstrap-token'
@@ -7,14 +8,14 @@ export async function setupAdmin(request: APIRequestContext, username = 'root', 
   const res = await request.post(`${BASE}/api/setup`, {
     data: { token: BOOTSTRAP_TOKEN, username, password },
   })
-  expect(res.status()).toBe(201)
+  expect(res.status(), await res.text()).toBe(201)
 }
 
 export async function login(request: APIRequestContext, username: string, password: string) {
   const res = await request.post(`${BASE}/api/auth/login`, { data: { username, password } })
-  expect(res.status()).toBe(200)
+  expect(res.status(), await res.text()).toBe(200)
   const me = await request.get(`${BASE}/api/auth/me`)
-  expect(me.status()).toBe(200)
+  expect(me.status(), await me.text()).toBe(200)
   const body = (await me.json()) as { csrf_token: string }
   return { csrf: body.csrf_token }
 }
@@ -46,7 +47,7 @@ export async function createEvent(request: APIRequestContext, csrf: string) {
     round_duration_seconds: 300,
     public_scoreboard: true,
   })
-  expect(res.status()).toBe(201)
+  expect(res.status(), await res.text()).toBe(201)
   return (await res.json()) as { id: number }
 }
 
@@ -66,7 +67,7 @@ export async function createTarget(request: APIRequestContext, csrf: string, eve
     },
     attack_points: 50,
   })
-  expect(res.status()).toBe(201)
+  expect(res.status(), await res.text()).toBe(201)
 }
 
 export async function importTeams(request: APIRequestContext, csrf: string, eventId: number) {
@@ -80,19 +81,24 @@ export async function importTeams(request: APIRequestContext, csrf: string, even
     headers: { 'Content-Type': 'text/csv', 'X-CSRF-Token': csrf },
     data: csv,
   })
-  expect(res.status()).toBe(201)
+  expect(res.status(), await res.text()).toBe(201)
   const text = await res.text()
-  const rows = text.trim().split('\n').slice(1).map((line) => line.split(','))
+  const [header, ...lines] = text.trim().split('\n')
+  expect(header).toBe('username,password,team')
+  const rows = lines.map((line) => line.split(','))
   const credentials = new Map<string, string>()
   for (const [username, password] of rows) {
     if (username && password) credentials.set(username, password)
+  }
+  if (credentials.size === 0) {
+    throw new Error(`team import returned no credentials: ${text}`)
   }
   return credentials
 }
 
 export async function transition(request: APIRequestContext, csrf: string, eventId: number, action: string) {
   const res = await api(request, 'POST', `/admin/events/${eventId}/transition`, csrf, { action })
-  expect(res.status()).toBe(200)
+  expect(res.status(), await res.text()).toBe(200)
 }
 
 export async function seedReadyEvent(request: APIRequestContext, csrf: string) {

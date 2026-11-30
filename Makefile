@@ -45,5 +45,6 @@ ci: generate lint test build
 smoke:
 	BASE=$(BASE) ./scripts/smoke.sh
 
+# 需先安装浏览器：cd web && pnpm exec playwright install chromium
 e2e:
 	cd web && pnpm test:e2e
