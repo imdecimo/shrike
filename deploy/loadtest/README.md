@@ -18,4 +18,10 @@ docker run --rm -i --network host \
 
 `--network host` 只适用于 Linux；Docker Desktop（macOS/Windows）改用 `-e BASE_URL=http://host.docker.internal:18080` 并去掉 `--network host`。
 
-阈值：提交请求（`name:submit`，不含每 VU 首次 argon2 登录）p95 < 200ms；WS 连接+首帧快照（`ws_snapshot_ms`）p95 < 500ms；队伍登录、提交被拒、WS 连接、首帧快照四个检查项的 rate 均需 > 0.99，避免样本为空时空过。阈值失败时 k6 退出码非零。提交场景使用“格式正确但不存在的 Flag”，覆盖鉴权/限流/哈希查找路径；有效 Flag 的计分与广播由 E2E 与单元测试覆盖。
+阈值：`http_req_duration{scenario:submit,name:submit}`（不含每 VU 首次 argon2 登录）p95 < 200ms；`ws_snapshot_ms`（WS 连接+首帧快照）p95 < 500ms；`team logged in`、`rejected as not_found/duplicate/closed/limited`、`first frame is snapshot`、`ws connected` 四个检查项的 rate 均需 > 0.99，避免样本为空时空过。阈值失败时 k6 退出码非零。
+
+k6 默认每轮迭代重置 VU 的 cookie jar；脚本设置了 `noCookiesReset: true`，否则缓存的登录会话在第二轮就会失效（提交全部 401）。
+
+提交场景使用“格式正确但不存在的 Flag”，覆盖鉴权/限流/哈希查找路径；有效 Flag 的计分与广播由 E2E 与单元测试覆盖。
+
+结果与基线记录（环境、命令、benchmark/smoke 数据、full 档待填项）见 [`docs/loadtest.md`](../../docs/loadtest.md)。

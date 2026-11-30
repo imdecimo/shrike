@@ -10,6 +10,9 @@ const ADMIN_PASSWORD = 'loadtest-admin-123'
 const snapshotMs = new Trend('ws_snapshot_ms', true)
 
 export const options = {
+  // VU 的 cookie jar 默认每轮迭代重置，而 submit 只在首轮登录并缓存 CSRF；
+  // 不关掉重置的话，第二轮起所有提交都会因为会话丢失变成 401。
+  noCookiesReset: true,
   scenarios: {
     submit: { executor: 'constant-vus', exec: 'submit', vus: TEAMS, duration: '60s' },
     ws: { executor: 'constant-vus', exec: 'wsScenario', vus: 10, duration: '60s' },
