@@ -82,3 +82,16 @@ ORDER BY s.created_at, s.id;
 
 -- name: CountValidSubmissionsByEvent :one
 SELECT count(*) FROM flag_submissions WHERE event_id=$1 AND is_valid;
+
+-- name: ListSubmissionsForExport :many
+SELECT s.id, r.seq AS round_seq, st.name AS submitter_team_name,
+       vt.name AS victim_team_name, tg.name AS target_name,
+       s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id = s.round_id
+JOIN teams st ON st.id = s.submitter_team_id
+JOIN gameboxes g ON g.id = s.victim_gamebox_id
+JOIN teams vt ON vt.id = g.team_id
+JOIN targets tg ON tg.id = g.target_id
+WHERE s.event_id = $1 AND s.is_valid
+ORDER BY s.created_at, s.id;

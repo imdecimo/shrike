@@ -137,6 +137,9 @@ func New(deps Deps) http.Handler {
 			r.Patch("/events/{id}/bulletins/{bulletinID}", h.requireSession(h.updateBulletin))
 			r.Delete("/events/{id}/bulletins/{bulletinID}", h.requireSession(h.deleteBulletin))
 			r.Post("/events/{id}/bulletins/{bulletinID}/publish", h.requireSession(h.publishBulletinHandler))
+			r.Get("/events/{id}/export/scores.csv", h.requireSession(h.exportScores))
+			r.Get("/events/{id}/export/submissions.csv", h.requireSession(h.exportSubmissions))
+			r.Get("/events/{id}/export/audit.csv", h.requireSession(h.exportAuditCSV))
 		})
 	})
 

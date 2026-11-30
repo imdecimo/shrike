@@ -274,6 +274,58 @@ func (q *Queries) ListSubmissionViewsByRound(ctx context.Context, roundID int64)
 	return items, nil
 }
 
+const listSubmissionsForExport = `-- name: ListSubmissionsForExport :many
+SELECT s.id, r.seq AS round_seq, st.name AS submitter_team_name,
+       vt.name AS victim_team_name, tg.name AS target_name,
+       s.points, s.created_at
+FROM flag_submissions s
+JOIN rounds r ON r.id = s.round_id
+JOIN teams st ON st.id = s.submitter_team_id
+JOIN gameboxes g ON g.id = s.victim_gamebox_id
+JOIN teams vt ON vt.id = g.team_id
+JOIN targets tg ON tg.id = g.target_id
+WHERE s.event_id = $1 AND s.is_valid
+ORDER BY s.created_at, s.id
+`
+
+type ListSubmissionsForExportRow struct {
+	ID                int64              `json:"id"`
+	RoundSeq          int32              `json:"round_seq"`
+	SubmitterTeamName string             `json:"submitter_team_name"`
+	VictimTeamName    string             `json:"victim_team_name"`
+	TargetName        string             `json:"target_name"`
+	Points            int32              `json:"points"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListSubmissionsForExport(ctx context.Context, eventID int64) ([]ListSubmissionsForExportRow, error) {
+	rows, err := q.db.Query(ctx, listSubmissionsForExport, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubmissionsForExportRow
+	for rows.Next() {
+		var i ListSubmissionsForExportRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoundSeq,
+			&i.SubmitterTeamName,
+			&i.VictimTeamName,
+			&i.TargetName,
+			&i.Points,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubmissionsForTeam = `-- name: ListSubmissionsForTeam :many
 SELECT s.id, s.round_id, r.seq AS round_seq, s.victim_gamebox_id,
        tg.name AS target_name, t.name AS victim_team_name,
