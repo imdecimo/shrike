@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { Avatar } from '@/components/Avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -189,7 +190,12 @@ export function UsersPage() {
                   users.map((user) => (
                     <TableRow key={user.id}>
                       <TableCell className="font-mono text-slate-400">{user.id}</TableCell>
-                      <TableCell>{user.username}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Avatar username={user.username} avatarUrl={user.avatar_url} size="sm" />
+                          <span>{user.username}</span>
+                        </div>
+                      </TableCell>
                       <TableCell>{roleLabels[user.role] ?? user.role}</TableCell>
                       <TableCell>
                         <Badge variant={user.disabled ? 'danger' : 'success'}>

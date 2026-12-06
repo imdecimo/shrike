@@ -32,7 +32,7 @@ INSERT INTO team_members (team_id,user_id,event_id,role) VALUES ($1,$2,$3,$4);
 SELECT * FROM team_members WHERE team_id=$1 AND user_id=$2;
 
 -- name: ListTeamMembers :many
-SELECT m.team_id, m.user_id, u.username, m.role, m.created_at
+SELECT m.team_id, m.user_id, u.username, u.avatar_path, m.role, m.created_at
 FROM team_members m JOIN users u ON u.id=m.user_id
 WHERE m.team_id=$1 ORDER BY m.role, u.username;
 

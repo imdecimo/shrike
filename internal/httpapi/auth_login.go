@@ -129,7 +129,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 	h.setSessionCookie(w, s.RawToken, expires)
 	h.audit(r, &user.ID, "auth.login.success", "user", "", nil)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":       map[string]any{"id": user.ID, "username": user.Username, "role": user.GlobalRole},
+		"user":       map[string]any{"id": user.ID, "username": user.Username, "role": user.GlobalRole, "avatar_url": avatarURL(user.AvatarPath)},
 		"csrf_token": s.CSRFToken,
 	})
 }

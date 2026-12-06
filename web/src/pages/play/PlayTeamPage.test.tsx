@@ -85,13 +85,16 @@ describe('PlayTeamPage', () => {
     } as never)
     vi.mocked(playerApi.members).mockResolvedValue({
       members: [
-        { user_id: 1, username: 'player', role: 'captain' },
-        { user_id: 2, username: 'mate', role: 'member' },
+        { user_id: 1, username: 'player', role: 'captain', avatar_url: null },
+        { user_id: 2, username: 'mate', role: 'member', avatar_url: '/uploads/avatars/m.png' },
       ],
     })
     vi.mocked(playerApi.removeMember).mockResolvedValue(undefined)
     renderPage()
     expect(await screen.findByText('mate')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'mate 的头像' })).toHaveAttribute('src', '/uploads/avatars/m.png')
+    expect(screen.queryByRole('img', { name: 'player 的头像' })).not.toBeInTheDocument()
+    expect(screen.getByText('P')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '移除 mate' }))
     await waitFor(() => expect(playerApi.removeMember).toHaveBeenCalledWith(1, 2))
   })

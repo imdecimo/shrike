@@ -60,6 +60,8 @@ func New(deps Deps) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	r.Handle("/uploads/*", uploadsHandler(deps.Cfg.UploadDir))
+
 	r.Route("/api", func(r chi.Router) {
 		r.Use(h.loadSession)
 		r.Use(h.checkOrigin)
@@ -80,6 +82,9 @@ func New(deps Deps) http.Handler {
 		r.Post("/auth/password", h.requireSession(h.changePassword))
 		r.Post("/auth/login", h.login)
 		r.Post("/auth/logout", h.requireSession(h.logout))
+
+		r.Post("/account/avatar", h.requireSession(h.uploadAvatar))
+		r.Delete("/account/avatar", h.requireSession(h.deleteAvatar))
 
 		r.Post("/teams", h.requireSession(h.createTeam))
 		r.Post("/teams/join", h.requireSession(h.joinTeam))

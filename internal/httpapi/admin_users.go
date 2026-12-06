@@ -29,6 +29,7 @@ type adminUserRow struct {
 	Username  string    `json:"username"`
 	Role      string    `json:"role"`
 	Disabled  bool      `json:"disabled"`
+	AvatarURL any       `json:"avatar_url"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -181,7 +182,7 @@ func (h *Handlers) adminListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, adminUserRow{
 			ID: row.ID, Username: row.Username, Role: row.GlobalRole,
-			Disabled: row.Disabled, CreatedAt: created,
+			Disabled: row.Disabled, AvatarURL: avatarURL(row.AvatarPath), CreatedAt: created,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})

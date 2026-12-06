@@ -45,9 +45,10 @@ type teamResponse struct {
 }
 
 type teamMemberResponse struct {
-	UserID   int64  `json:"user_id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	UserID    int64  `json:"user_id"`
+	Username  string `json:"username"`
+	AvatarURL any    `json:"avatar_url"`
+	Role      string `json:"role"`
 }
 
 func toTeamResponse(tm db.Team, memberCount int64) teamResponse {
@@ -487,7 +488,10 @@ func (h *Handlers) listTeamMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]teamMemberResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, teamMemberResponse{UserID: row.UserID, Username: row.Username, Role: row.Role})
+		out = append(out, teamMemberResponse{
+			UserID: row.UserID, Username: row.Username,
+			AvatarURL: avatarURL(row.AvatarPath), Role: row.Role,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})
 }

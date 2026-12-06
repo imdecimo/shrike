@@ -176,4 +176,34 @@ describe('api client', () => {
 
     await expect(apiText('/admin/events/1', { method: 'DELETE' })).resolves.toBe('')
   })
+
+  it('does not set a JSON content type for FormData bodies', async () => {
+    setCSRFToken('csrf-123')
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ avatar_url: '/uploads/avatars/a.png' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const form = new FormData()
+    form.set('file', new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' }))
+    await api('/account/avatar', { method: 'POST', body: form })
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(init.body).toBeInstanceOf(FormData)
+    expect(new Headers(init.headers).has('Content-Type')).toBe(false)
+    expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-123')
+  })
+
+  it('still sets a JSON content type for string bodies', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api('/auth/password', { method: 'POST', body: JSON.stringify({ current_password: 'a' }) })
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
+  })
 })

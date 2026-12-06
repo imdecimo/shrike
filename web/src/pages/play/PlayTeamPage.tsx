@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Avatar } from '@/components/Avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -212,11 +213,14 @@ export function PlayTeamPage() {
         <CardContent className="space-y-2">
           {(membersQuery.data?.members ?? []).map((member) => (
             <div key={member.user_id} className="flex items-center justify-between gap-3">
-              <span className="text-sm">
-                {member.username}
-                {member.user_id === me.data?.user.id ? '（我）' : ''}
-                <span className="ml-2 text-xs text-slate-500">{member.role === 'captain' ? '队长' : '队员'}</span>
-              </span>
+              <div className="flex items-center gap-2">
+                <Avatar username={member.username} avatarUrl={member.avatar_url} size="sm" />
+                <span className="text-sm">
+                  {member.username}
+                  {member.user_id === me.data?.user.id ? '（我）' : ''}
+                  <span className="ml-2 text-xs text-slate-500">{member.role === 'captain' ? '队长' : '队员'}</span>
+                </span>
+              </div>
               {isCaptain && registrationOpen && member.user_id !== me.data?.user.id ? (
                 <Button
                   variant="ghost"

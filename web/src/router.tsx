@@ -18,6 +18,7 @@ import { PlatformAuditPage } from './pages/admin/PlatformAuditPage'
 import { PlatformOverviewPage } from './pages/admin/PlatformOverviewPage'
 import { LoginPage } from './pages/LoginPage'
 import { PasswordPage } from './pages/PasswordPage'
+import { ProfilePage } from './pages/ProfilePage'
 import { RegisterPage } from './pages/RegisterPage'
 import { UsersPage } from './pages/admin/UsersPage'
 import { PlayPage } from './pages/play/PlayPage'
@@ -110,6 +111,12 @@ const passwordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/account/password',
   component: PasswordPage,
+})
+
+const profileRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/account/profile',
+  component: ProfilePage,
 })
 
 const adminEventsRoute = createRoute({
@@ -251,6 +258,7 @@ export const router = createRouter({
     screenRoute,
     playLayoutRoute.addChildren([playRoute, playTeamRoute, playScoreboardRoute]),
     passwordRoute,
+    profileRoute,
   ]),
 })
 

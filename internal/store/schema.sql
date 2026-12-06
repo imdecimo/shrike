@@ -5,6 +5,7 @@ CREATE TABLE users (
     id                 BIGSERIAL PRIMARY KEY,
     username           CITEXT NOT NULL UNIQUE,
     password_hash      TEXT NOT NULL,
+    avatar_path        TEXT,
     global_role        TEXT NOT NULL DEFAULT 'user' CHECK (global_role IN ('platform_admin', 'user')),
     disabled           BOOLEAN NOT NULL DEFAULT FALSE,
     failed_login_count INTEGER NOT NULL DEFAULT 0,

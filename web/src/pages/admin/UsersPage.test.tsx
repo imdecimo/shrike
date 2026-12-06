@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UsersPage } from './UsersPage'
 
@@ -22,6 +22,7 @@ const USERS = [
     username: 'root',
     role: 'platform_admin',
     disabled: false,
+    avatar_url: null,
     created_at: '2026-12-01T00:00:00Z',
   },
   {
@@ -29,6 +30,7 @@ const USERS = [
     username: 'alice',
     role: 'user',
     disabled: false,
+    avatar_url: null,
     created_at: '2026-12-01T00:01:00Z',
   },
 ]
@@ -63,6 +65,10 @@ describe('UsersPage', () => {
     renderPage()
 
     expect(await screen.findByText('alice')).toBeInTheDocument()
+    const aliceCell = screen.getByText('alice').closest('td') as HTMLElement
+    expect(within(aliceCell).getByText('A')).toBeInTheDocument()
+    const rootCell = screen.getByText('root').closest('td') as HTMLElement
+    expect(within(rootCell).getByText('R')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'bob' } })
     fireEvent.change(screen.getByLabelText('初始密码'), { target: { value: 'bob-password-123' } })
