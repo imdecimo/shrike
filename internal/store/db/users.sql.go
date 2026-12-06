@@ -25,7 +25,7 @@ func (q *Queries) CountPlatformAdmins(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (username, password_hash, global_role)
 VALUES ($1, $2, $3)
-RETURNING id, username, password_hash, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at
+RETURNING id, username, password_hash, avatar_path, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at
 `
 
 type CreateUserParams struct {
@@ -41,6 +41,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.ID,
 		&i.Username,
 		&i.PasswordHash,
+		&i.AvatarPath,
 		&i.GlobalRole,
 		&i.Disabled,
 		&i.FailedLoginCount,
@@ -53,7 +54,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, username, password_hash, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at FROM users WHERE id = $1
+SELECT id, username, password_hash, avatar_path, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
@@ -63,6 +64,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 		&i.ID,
 		&i.Username,
 		&i.PasswordHash,
+		&i.AvatarPath,
 		&i.GlobalRole,
 		&i.Disabled,
 		&i.FailedLoginCount,
@@ -75,7 +77,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, password_hash, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at FROM users WHERE username = $1
+SELECT id, username, password_hash, avatar_path, global_role, disabled, failed_login_count, locked_until, last_login_at, created_at, updated_at FROM users WHERE username = $1
 `
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
@@ -85,6 +87,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.ID,
 		&i.Username,
 		&i.PasswordHash,
+		&i.AvatarPath,
 		&i.GlobalRole,
 		&i.Disabled,
 		&i.FailedLoginCount,
@@ -194,5 +197,19 @@ type UpdatePasswordParams struct {
 
 func (q *Queries) UpdatePassword(ctx context.Context, arg UpdatePasswordParams) error {
 	_, err := q.db.Exec(ctx, updatePassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const updateUserAvatar = `-- name: UpdateUserAvatar :exec
+UPDATE users SET avatar_path = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateUserAvatarParams struct {
+	ID         int64       `json:"id"`
+	AvatarPath pgtype.Text `json:"avatar_path"`
+}
+
+func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error {
+	_, err := q.db.Exec(ctx, updateUserAvatar, arg.ID, arg.AvatarPath)
 	return err
 }

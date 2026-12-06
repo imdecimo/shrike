@@ -83,7 +83,7 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit(r, &user.ID, "auth.register", "user", "", map[string]string{"username": user.Username})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"user": map[string]any{"id": user.ID, "username": user.Username, "role": user.GlobalRole},
+		"user": map[string]any{"id": user.ID, "username": user.Username, "role": user.GlobalRole, "avatar_url": avatarURL(user.AvatarPath)},
 	})
 }
 

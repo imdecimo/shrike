@@ -231,6 +231,7 @@ type User struct {
 	ID               int64              `json:"id"`
 	Username         string             `json:"username"`
 	PasswordHash     string             `json:"password_hash"`
+	AvatarPath       pgtype.Text        `json:"avatar_path"`
 	GlobalRole       string             `json:"global_role"`
 	Disabled         bool               `json:"disabled"`
 	FailedLoginCount int32              `json:"failed_login_count"`
