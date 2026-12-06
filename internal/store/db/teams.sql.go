@@ -254,17 +254,18 @@ func (q *Queries) ListApprovedTeamsByEvent(ctx context.Context, eventID int64) (
 }
 
 const listTeamMembers = `-- name: ListTeamMembers :many
-SELECT m.team_id, m.user_id, u.username, m.role, m.created_at
+SELECT m.team_id, m.user_id, u.username, u.avatar_path, m.role, m.created_at
 FROM team_members m JOIN users u ON u.id=m.user_id
 WHERE m.team_id=$1 ORDER BY m.role, u.username
 `
 
 type ListTeamMembersRow struct {
-	TeamID    int64              `json:"team_id"`
-	UserID    int64              `json:"user_id"`
-	Username  string             `json:"username"`
-	Role      string             `json:"role"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	TeamID     int64              `json:"team_id"`
+	UserID     int64              `json:"user_id"`
+	Username   string             `json:"username"`
+	AvatarPath pgtype.Text        `json:"avatar_path"`
+	Role       string             `json:"role"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
 func (q *Queries) ListTeamMembers(ctx context.Context, teamID int64) ([]ListTeamMembersRow, error) {
@@ -280,6 +281,7 @@ func (q *Queries) ListTeamMembers(ctx context.Context, teamID int64) ([]ListTeam
 			&i.TeamID,
 			&i.UserID,
 			&i.Username,
+			&i.AvatarPath,
 			&i.Role,
 			&i.CreatedAt,
 		); err != nil {

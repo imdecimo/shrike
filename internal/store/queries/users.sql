@@ -35,7 +35,7 @@ WHERE id = $1
 RETURNING failed_login_count, locked_until;
 
 -- name: ListUsers :many
-SELECT id, username, global_role, disabled, created_at FROM users ORDER BY id;
+SELECT id, username, global_role, disabled, avatar_path, created_at FROM users ORDER BY id;
 
 -- name: UpdateUserAvatar :exec
 UPDATE users SET avatar_path = $2, updated_at = now() WHERE id = $1;

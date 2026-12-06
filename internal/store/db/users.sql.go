@@ -100,7 +100,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, username, global_role, disabled, created_at FROM users ORDER BY id
+SELECT id, username, global_role, disabled, avatar_path, created_at FROM users ORDER BY id
 `
 
 type ListUsersRow struct {
@@ -108,6 +108,7 @@ type ListUsersRow struct {
 	Username   string             `json:"username"`
 	GlobalRole string             `json:"global_role"`
 	Disabled   bool               `json:"disabled"`
+	AvatarPath pgtype.Text        `json:"avatar_path"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
@@ -125,6 +126,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
 			&i.Username,
 			&i.GlobalRole,
 			&i.Disabled,
+			&i.AvatarPath,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

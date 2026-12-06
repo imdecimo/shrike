@@ -12,10 +12,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/preflight"
 	"github.com/decimo/shrike/internal/store/db"
 	"github.com/decimo/shrike/internal/store/storetest"
 )
@@ -225,4 +227,88 @@ func TestUploadsStaticServesFilesWithoutListing(t *testing.T) {
 			t.Fatalf("%s status = %d, want 404", path, dirRec.Code)
 		}
 	}
+}
+
+func TestAvatarAppearsInTeamAndUserLists(t *testing.T) {
+	pool := storetest.NewDB(t)
+	q := db.New(pool)
+	dir := t.TempDir()
+	h := New(Deps{
+		Cfg:     config.Config{AppEnv: "development", PublicHost: "127.0.0.1", UploadDir: dir},
+		Pool:    pool,
+		Queries: q,
+		Preflight: preflight.Runner{
+			Queries: q, PublicHost: "127.0.0.1",
+			ValidateTarget: func(db.Target) []preflight.FieldError { return nil },
+		},
+	})
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	aliceToken, aliceCSRF, _ := newTestUserSession(t, pool, q, "alice", "user")
+	bobToken, bobCSRF, _ := newTestUserSession(t, pool, q, "bob", "user")
+
+	ev := createRegistrationEvent(t, h, rootToken, rootCSRF, map[string]any{
+		"name": "Avatar Cup", "registration_mode": "invite",
+	})
+
+	rec := doMultipartRequest(t, h, newMultipartRequest(t, http.MethodPost, "/api/account/avatar", "a.png", pngBytes(t, 64, 64), aliceToken, aliceCSRF))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var up struct {
+		AvatarURL string `json:"avatar_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &up); err != nil {
+		t.Fatalf("decode upload: %v", err)
+	}
+	if !strings.HasPrefix(up.AvatarURL, "/uploads/avatars/") {
+		t.Fatalf("avatar_url = %q", up.AvatarURL)
+	}
+
+	team := createTeamJSON(t, h, aliceToken, aliceCSRF, ev.ID, "Alpha")
+	if rec := postJSONCSRF(t, h, "/api/teams/join", bobToken, bobCSRF, map[string]string{"invite_code": team.InviteCode}); rec.Code != http.StatusCreated {
+		t.Fatalf("join status = %d body = %s", rec.Code, rec.Body.String())
+	}
+
+	// RawMessage distinguishes a present null from a missing key.
+	type listEntry struct {
+		Username  string          `json:"username"`
+		AvatarURL json.RawMessage `json:"avatar_url"`
+	}
+	checkEntries := func(label string, entries []listEntry) {
+		t.Helper()
+		seen := map[string]string{}
+		for _, e := range entries {
+			seen[e.Username] = string(e.AvatarURL)
+		}
+		if got := seen["alice"]; got != strconv.Quote(up.AvatarURL) {
+			t.Fatalf("%s alice avatar_url = %s, want %s", label, got, up.AvatarURL)
+		}
+		if got, ok := seen["bob"]; !ok || got != "null" {
+			t.Fatalf("%s bob avatar_url = %q (present = %v), want null", label, got, ok)
+		}
+	}
+
+	rec = doSessionRequest(t, h, http.MethodGet, teamMembersPath(team.ID), nil, aliceToken, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("members status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var members struct {
+		Members []listEntry `json:"members"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &members); err != nil {
+		t.Fatalf("decode members: %v", err)
+	}
+	checkEntries("members", members.Members)
+
+	rec = doSessionRequest(t, h, http.MethodGet, "/api/admin/users", nil, rootToken, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin users status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var users struct {
+		Users []listEntry `json:"users"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &users); err != nil {
+		t.Fatalf("decode users: %v", err)
+	}
+	checkEntries("admin users", users.Users)
 }
