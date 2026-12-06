@@ -24,7 +24,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 type ShellFetchOptions = {
-  me?: { id: number; username: string; role: string }
+  me?: { id: number; username: string; role: string; avatar_url?: string | null }
   events?: unknown[]
   unauthorized?: boolean
 }
@@ -56,6 +56,7 @@ function renderShell(initial = '/') {
       createRoute({ getParentRoute: () => rootRoute, path: '/play', component: page('选手页') }),
       createRoute({ getParentRoute: () => rootRoute, path: '/admin', component: page('平台页') }),
       createRoute({ getParentRoute: () => rootRoute, path: '/screen', component: page('大屏页') }),
+      createRoute({ getParentRoute: () => rootRoute, path: '/account/profile', component: page('账号设置页') }),
     ]),
     history: createMemoryHistory({ initialEntries: [initial] }),
     scrollRestoration: false,
@@ -91,6 +92,21 @@ describe('AppShell', () => {
     const init = logoutCall![1] as RequestInit
     expect(init.method).toBe('POST')
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-session')
+  })
+
+  it('links the avatar and username to the profile page', async () => {
+    stubShellFetch({
+      me: { id: 4, username: 'alice', role: 'user', avatar_url: '/uploads/avatars/a.png' },
+    })
+
+    renderShell()
+
+    const link = await screen.findByRole('link', { name: /alice/ })
+    expect(link).toHaveAttribute('href', '/account/profile')
+    expect(screen.getByRole('img', { name: 'alice 的头像' })).toHaveAttribute(
+      'src',
+      '/uploads/avatars/a.png',
+    )
   })
 
   it('shows a login link when there is no session', async () => {

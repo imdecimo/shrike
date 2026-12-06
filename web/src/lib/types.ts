@@ -73,7 +73,7 @@ export type Team = {
   updated_at: string
 }
 
-export type TeamMember = { user_id: number; username: string; role: 'captain' | 'member' }
+export type TeamMember = { user_id: number; username: string; role: 'captain' | 'member'; avatar_url?: string | null }
 export type StaffMember = { user_id: number; username: string; role: 'admin' | 'referee' }
 
 export type PreflightCheck = { name: string; ok: boolean; message: string; warning?: boolean }
@@ -296,5 +296,6 @@ export type AdminUser = {
   username: string
   role: 'user' | 'platform_admin'
   disabled: boolean
+  avatar_url?: string | null
   created_at: string
 }

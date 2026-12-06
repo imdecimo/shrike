@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useState } from 'react'
+import { Avatar } from '@/components/Avatar'
 import { Toaster } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { api, setCSRFToken } from '@/lib/api'
@@ -72,7 +73,10 @@ export function Root() {
           <div className="ml-auto flex items-center gap-3 text-sm text-slate-400">
             {me.data ? (
               <>
-                <span>{me.data.user.username}</span>
+                <Link to="/account/profile" className="flex items-center gap-2">
+                  <Avatar username={me.data.user.username} avatarUrl={me.data.user.avatar_url} size="sm" />
+                  <span>{me.data.user.username}</span>
+                </Link>
                 <Link to="/account/password" className="text-cyan-300 hover:underline">
                   修改密码
                 </Link>

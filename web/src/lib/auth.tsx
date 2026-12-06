@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError, api, setCSRFToken } from './api'
 
 export type Me = {
-  user: { id: number; username: string; role: string }
+  user: { id: number; username: string; role: string; avatar_url?: string | null }
   csrf_token: string
 }
 
