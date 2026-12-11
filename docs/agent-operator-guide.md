@@ -228,6 +228,7 @@ ssh aurora@192.168.239.92 \
 | 登录接口 200 但页面像没登录 | 是否 HTTP 且 Cookie 带 `Secure`；确认 override 里 `COOKIE_SECURE=false` |
 | 页面 500 / 502 | `docker compose logs platform`；`/platform doctor` |
 | 靶机预检失败 | 镜像是否已 load；`internal_port`、`PUBLIC_HOST`、Checker URL |
+| 选手 SSH 后不能改服务 | 镜像是否满足 [靶机镜像契约](target-image-contract.md)；参考 `deploy/targets/awd-python/` |
 | 容器创建失败 | 远程 Docker 能否拉镜像；端口池是否被占用 |
 | 迁移失败 / dirty | `schema_migrations`；不要手工改版本，先查日志 |
 | 大屏空白 | URL 是否带正确 `?token=`；token 是否属于该赛事 |

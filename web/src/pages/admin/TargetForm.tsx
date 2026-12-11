@@ -313,6 +313,10 @@ export function TargetForm({
           <p className="text-xs text-slate-500">
             镜像必须读取 `SSH_USER` / `SSH_PASSWORD` / `SSH_PORT` 并启动 sshd，否则 SSH 不可用。
           </p>
+          <p className="text-xs text-slate-500">
+            AWD 防守题请使用「源码 + supervisor」镜像（PID 1 为 supervisor，选手可改 /app 并用 supervisorctl 重启服务）；
+            单二进制或服务作为 PID 1 的镜像只能看不能修。参考 deploy/targets/awd-python 与 docs/target-image-contract.md。
+          </p>
         </div>
 
         <div className="space-y-2">
