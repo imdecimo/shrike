@@ -53,6 +53,69 @@ func TestDockerProbeRunsSandboxAndChecker(t *testing.T) {
 	}
 }
 
+type specRecorder struct {
+	*gamebox.Fake
+	specs []gamebox.Spec
+}
+
+func (r *specRecorder) Create(ctx context.Context, spec gamebox.Spec) (gamebox.Handle, error) {
+	r.specs = append(r.specs, spec)
+	return r.Fake.Create(ctx, spec)
+}
+
+func TestDockerProbeInjectsSSHEnv(t *testing.T) {
+	dir := t.TempDir()
+	writeChecker(t, dir, "#!/bin/sh\nexit 0\n")
+
+	t.Run("enabled target", func(t *testing.T) {
+		tg := probeTarget(dir)
+		tg.SshEnabled = true
+		tg.SshPort = pgtype.Int4{Int32: 22, Valid: true}
+		tg.SshUser = "ctf"
+		rec := &specRecorder{Fake: gamebox.NewFake()}
+		p := DockerProbe{Runtime: rec, Host: "127.0.0.1", CheckerDir: dir, CheckTimeout: time.Second}
+		for _, c := range p.CheckTarget(context.Background(), tg) {
+			if !c.OK {
+				t.Fatalf("probe check failed: %+v", c)
+			}
+		}
+		if len(rec.specs) != 1 {
+			t.Fatalf("created specs = %d, want 1", len(rec.specs))
+		}
+		spec := rec.specs[0]
+		if spec.Env["SSH_USER"] != "ctf" {
+			t.Fatalf("SSH_USER = %q, want ctf", spec.Env["SSH_USER"])
+		}
+		if password := spec.Env["SSH_PASSWORD"]; len(password) != 24 {
+			t.Fatalf("SSH_PASSWORD = %q, want 24 chars", password)
+		}
+		if spec.Env["SSH_PORT"] != "22" {
+			t.Fatalf("SSH_PORT = %q, want 22", spec.Env["SSH_PORT"])
+		}
+		if spec.SSHInternalPort != 0 || spec.SSHHostPort != 0 {
+			t.Fatalf("preflight SSH ports = %d/%d, want 0/0", spec.SSHInternalPort, spec.SSHHostPort)
+		}
+	})
+
+	t.Run("disabled target", func(t *testing.T) {
+		rec := &specRecorder{Fake: gamebox.NewFake()}
+		p := DockerProbe{Runtime: rec, Host: "127.0.0.1", CheckerDir: dir, CheckTimeout: time.Second}
+		for _, c := range p.CheckTarget(context.Background(), probeTarget(dir)) {
+			if !c.OK {
+				t.Fatalf("probe check failed: %+v", c)
+			}
+		}
+		if len(rec.specs) != 1 {
+			t.Fatalf("created specs = %d, want 1", len(rec.specs))
+		}
+		for _, key := range []string{"SSH_USER", "SSH_PASSWORD", "SSH_PORT"} {
+			if _, ok := rec.specs[0].Env[key]; ok {
+				t.Fatalf("SSH-disabled target has env %s", key)
+			}
+		}
+	})
+}
+
 func TestDockerProbeInjectsFlagForCheckerDelivery(t *testing.T) {
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/calls.log\"\nexit 0\n"
