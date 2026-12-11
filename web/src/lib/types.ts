@@ -182,12 +182,20 @@ export type PlayerEvent = {
   flag_format: string
 }
 
+export type SSHInfo = {
+  host: string
+  port: number
+  username: string
+  password: string
+}
+
 export type MyGamebox = {
   id: number
   target_name: string
   host_port?: number
   status: string
   flag?: string
+  ssh?: SSHInfo
 }
 
 export type MySubmission = {
@@ -227,6 +235,7 @@ export type GameboxView = {
   last_error?: string
   created_at: string
   updated_at: string
+  ssh?: SSHInfo
 }
 
 export type RoundView = {

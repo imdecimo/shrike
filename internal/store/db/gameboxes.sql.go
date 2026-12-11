@@ -255,7 +255,8 @@ func (q *Queries) ListGameboxesWithContainersByEvent(ctx context.Context, eventI
 }
 
 const listGameboxesWithFlagByTeam = `-- name: ListGameboxesWithFlagByTeam :many
-SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status, g.current_flag_ciphertext, g.current_flag_hash, g.current_flag_round, g.last_error, g.created_at, g.updated_at, g.ssh_host_port, g.ssh_password_ciphertext, tg.name AS target_name, tg.internal_port, t.name AS team_name
+SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status, g.current_flag_ciphertext, g.current_flag_hash, g.current_flag_round, g.last_error, g.created_at, g.updated_at, g.ssh_host_port, g.ssh_password_ciphertext, tg.name AS target_name, tg.internal_port, tg.ssh_enabled, tg.ssh_user,
+       t.name AS team_name
 FROM gameboxes g
 JOIN targets tg ON tg.id=g.target_id
 JOIN teams t ON t.id=g.team_id
@@ -286,6 +287,8 @@ type ListGameboxesWithFlagByTeamRow struct {
 	SshPasswordCiphertext []byte             `json:"ssh_password_ciphertext"`
 	TargetName            string             `json:"target_name"`
 	InternalPort          int32              `json:"internal_port"`
+	SshEnabled            bool               `json:"ssh_enabled"`
+	SshUser               string             `json:"ssh_user"`
 	TeamName              string             `json:"team_name"`
 }
 
@@ -316,6 +319,8 @@ func (q *Queries) ListGameboxesWithFlagByTeam(ctx context.Context, arg ListGameb
 			&i.SshPasswordCiphertext,
 			&i.TargetName,
 			&i.InternalPort,
+			&i.SshEnabled,
+			&i.SshUser,
 			&i.TeamName,
 		); err != nil {
 			return nil, err

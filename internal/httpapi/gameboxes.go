@@ -13,9 +13,16 @@ import (
 	"github.com/decimo/shrike/internal/gamebox"
 )
 
+// adminGamebox adds SSH credentials to the shared view without putting them on
+// GameboxView, which also feeds the realtime broadcast.
+type adminGamebox struct {
+	gamebox.GameboxView
+	SSH *gamebox.SSHCredential `json:"ssh,omitempty"`
+}
+
 type gameboxesResponse struct {
-	Gameboxes []gamebox.GameboxView `json:"gameboxes"`
-	Counts    map[string]int        `json:"counts"`
+	Gameboxes []adminGamebox `json:"gameboxes"`
+	Counts    map[string]int `json:"counts"`
 }
 
 func gameboxIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -46,11 +53,31 @@ func (h *Handlers) listGameboxes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	counts := map[string]int{"pending": 0, "creating": 0, "running": 0, "stopped": 0, "error": 0, "removed": 0}
+	su, _ := sessionFrom(r.Context())
+	role := h.eventRole(r.Context(), eventID, su.UserID, su.Role)
+	showSSH := role == eventRolePlatformRoot || role == eventRoleAdmin
+	items := make([]adminGamebox, 0, len(boxes))
 	for _, box := range boxes {
+		item := adminGamebox{GameboxView: box}
+		// Referees never see credentials. Admins get them only for running
+		// boxes, and SSHCredential itself re-checks that SSH is enabled.
+		if showSSH && box.Status == "running" {
+			cred, credErr := h.gameboxes.SSHCredential(r.Context(), box.ID)
+			switch {
+			case credErr == nil:
+				cred.Host = h.cfg.PublicHost
+				item.SSH = &cred
+			case !errors.Is(credErr, gamebox.ErrSSHUnavailable):
+				h.log.Warn("decrypt ssh credential failed", "gamebox_id", box.ID, "error", credErr)
+			}
+		}
+		items = append(items, item)
+	}
+	counts := map[string]int{"pending": 0, "creating": 0, "running": 0, "stopped": 0, "error": 0, "removed": 0}
+	for _, box := range items {
 		counts[box.Status]++
 	}
-	writeJSON(w, http.StatusOK, gameboxesResponse{Gameboxes: boxes, Counts: counts})
+	writeJSON(w, http.StatusOK, gameboxesResponse{Gameboxes: items, Counts: counts})
 }
 
 func (h *Handlers) provisionGameboxes(w http.ResponseWriter, r *http.Request) {

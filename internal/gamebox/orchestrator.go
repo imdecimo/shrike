@@ -78,6 +78,10 @@ type Handle struct {
 	ContainerID  string
 	InternalPort int32
 	HostPort     int32
+	// SSHInternalPort/SSHHostPort mirror Spec and are 0 when the target does
+	// not publish SSH.
+	SSHInternalPort int32
+	SSHHostPort     int32
 }
 
 type State struct {
@@ -86,6 +90,7 @@ type State struct {
 	Status      string
 	ExitCode    int
 	HostPort    int32
+	SSHHostPort int32
 }
 
 type ContainerRef struct {

@@ -53,8 +53,11 @@ func TestProvisionInjectsSSHCredentials(t *testing.T) {
 	if spec.SSHInternalPort != 22 {
 		t.Fatalf("SSHInternalPort = %d, want 22", spec.SSHInternalPort)
 	}
-	if spec.SSHHostPort != 0 {
-		t.Fatalf("SSHHostPort = %d, want 0 until the port is allocated", spec.SSHHostPort)
+	if spec.SSHHostPort < 19300 || spec.SSHHostPort > 19310 {
+		t.Fatalf("SSHHostPort = %d, want a port from the pool", spec.SSHHostPort)
+	}
+	if spec.SSHHostPort == spec.HostPort {
+		t.Fatalf("service and SSH share host port %d", spec.HostPort)
 	}
 	password := spec.Env["SSH_PASSWORD"]
 	if len(password) != 24 {
@@ -74,8 +77,8 @@ func TestProvisionInjectsSSHCredentials(t *testing.T) {
 		box.ID).Scan(&sshHostPort, &ciphertext); err != nil {
 		t.Fatalf("load gamebox ssh columns: %v", err)
 	}
-	if sshHostPort != nil {
-		t.Fatalf("ssh_host_port = %d, want NULL", *sshHostPort)
+	if sshHostPort == nil || *sshHostPort != spec.SSHHostPort {
+		t.Fatalf("ssh_host_port = %v, want %d", sshHostPort, spec.SSHHostPort)
 	}
 	got, err := testCredentials.Decrypt(ciphertext)
 	if err != nil {
@@ -198,6 +201,73 @@ func TestProvisionKeepsPasswordForAlreadyRunningContainer(t *testing.T) {
 	}
 	if got != before.Env["SSH_PASSWORD"] {
 		t.Fatalf("stored password = %q, want %q", got, before.Env["SSH_PASSWORD"])
+	}
+}
+
+func TestSSHCredentialForRunningBox(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedSSHServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	fake := NewFake()
+	svc := newTestService(pool, fake, PortPool{Start: 19520, End: 19530})
+	box := provisionOneBox(t, svc, eventID)
+	spec, _ := fake.SpecFor(box.ContainerID)
+
+	cred, err := svc.SSHCredential(context.Background(), box.ID)
+	if err != nil {
+		t.Fatalf("SSHCredential: %v", err)
+	}
+	if cred.Username != "ctf" || cred.Password != spec.Env["SSH_PASSWORD"] {
+		t.Fatalf("credential = %+v, want user ctf and the container password", cred)
+	}
+	if cred.Port != spec.SSHHostPort || cred.Port == 0 {
+		t.Fatalf("credential port = %d, spec ssh port = %d", cred.Port, spec.SSHHostPort)
+	}
+}
+
+func TestSSHCredentialUnavailableWhenNotRunning(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedSSHServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19540, End: 19550})
+	box := provisionOneBox(t, svc, eventID)
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE gameboxes SET status='stopped' WHERE id=$1`, box.ID); err != nil {
+		t.Fatalf("mark stopped: %v", err)
+	}
+	if _, err := svc.SSHCredential(context.Background(), box.ID); !errors.Is(err, ErrSSHUnavailable) {
+		t.Fatalf("SSHCredential err = %v, want ErrSSHUnavailable", err)
+	}
+}
+
+func TestSSHCredentialUnavailableWithoutSSHTarget(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19560, End: 19570})
+	box := provisionOneBox(t, svc, eventID)
+	if _, err := svc.SSHCredential(context.Background(), box.ID); !errors.Is(err, ErrSSHUnavailable) {
+		t.Fatalf("SSHCredential err = %v, want ErrSSHUnavailable", err)
+	}
+}
+
+func TestSSHCredentialDecryptFailureIsReported(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedSSHServiceEvent(t, pool, "ready")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	svc := newTestService(pool, NewFake(), PortPool{Start: 19580, End: 19590})
+	box := provisionOneBox(t, svc, eventID)
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE gameboxes SET ssh_password_ciphertext='broken' WHERE id=$1`, box.ID); err != nil {
+		t.Fatalf("corrupt ciphertext: %v", err)
+	}
+	_, err := svc.SSHCredential(context.Background(), box.ID)
+	if err == nil || errors.Is(err, ErrSSHUnavailable) {
+		t.Fatalf("SSHCredential err = %v, want a decrypt failure", err)
 	}
 }
 
