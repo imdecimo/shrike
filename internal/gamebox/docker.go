@@ -121,6 +121,7 @@ func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
+		CapAdd:        capabilitiesFor(spec),
 		Resources: container.Resources{
 			NanoCPUs:  int64(math.Round(spec.CPULimit * 1e9)),
 			Memory:    spec.MemoryMB << 20,
@@ -167,6 +168,20 @@ func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
 		}
 	}
 	return handle, nil
+}
+
+// sshCapabilities is the minimum set sshd needs to chroot and change uid/gid
+// after ALL capabilities are dropped. Non-SSH containers must stay empty.
+var sshCapabilities = []string{
+	"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID",
+	"SYS_CHROOT", "KILL", "NET_BIND_SERVICE",
+}
+
+func capabilitiesFor(spec Spec) []string {
+	if spec.SSHInternalPort <= 0 {
+		return nil
+	}
+	return append([]string(nil), sshCapabilities...)
 }
 
 // publishedPorts maps the service port and, when enabled, the SSH port. A
