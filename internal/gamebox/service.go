@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/credential"
 	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/store/db"
@@ -58,6 +59,7 @@ type ServiceConfig struct {
 	Ports       PortPool
 	Concurrency int
 	Publisher   *realtime.Publisher
+	Credentials *credential.Keyring
 }
 
 type Service struct {
@@ -70,6 +72,7 @@ type Service struct {
 	locks       sync.Map
 	resetLocks  sync.Map
 	pub         *realtime.Publisher
+	credentials *credential.Keyring
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -82,7 +85,7 @@ func NewService(cfg ServiceConfig) *Service {
 	return &Service{
 		pool: cfg.Pool, q: db.New(cfg.Pool), rt: cfg.Runtime,
 		ports: cfg.Ports, log: cfg.Logger, concurrency: cfg.Concurrency,
-		pub: cfg.Publisher,
+		pub: cfg.Publisher, credentials: cfg.Credentials,
 	}
 }
 
@@ -398,6 +401,7 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 			defer cancel()
 			return false, s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 				ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
+				SshHostPort: gb.SshHostPort, SshPasswordCiphertext: gb.SshPasswordCiphertext,
 			})
 		case inspectErr != nil && !errors.Is(inspectErr, ErrNotFound):
 			return false, inspectErr
@@ -433,7 +437,12 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		s.failGamebox(gameboxID, err)
 		return false, err
 	}
-	spec, err := buildSpec(claimed, tg, network, port)
+	sshPassword, sshCipher, err := s.sshCredential(tg)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return false, err
+	}
+	spec, err := buildSpec(claimed, tg, network, port, 0, sshPassword)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return false, err
@@ -455,6 +464,8 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 	defer cancel()
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
+		SshHostPort:           pgtype.Int4{},
+		SshPasswordCiphertext: sshCipher,
 	}); err != nil {
 		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
@@ -467,7 +478,7 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 	return true, nil
 }
 
-func buildSpec(gb db.Gamebox, tg db.Target, network string, port int32) (Spec, error) {
+func buildSpec(gb db.Gamebox, tg db.Target, network string, port, sshHostPort int32, sshPassword string) (Spec, error) {
 	in := target.FromDB(tg)
 	env := in.Env
 	if env == nil {
@@ -485,11 +496,41 @@ func buildSpec(gb db.Gamebox, tg db.Target, network string, port int32) (Spec, e
 	if pids <= 0 {
 		pids = 256
 	}
-	return Spec{
+	spec := Spec{
 		GameboxID: gb.ID, EventID: gb.EventID, TeamID: gb.TeamID, TargetID: gb.TargetID,
 		Image: tg.Image, InternalPort: tg.InternalPort, HostPort: port, Env: env,
-		CPULimit: cpu, MemoryMB: mem, PIDsLimit: pids, NetworkName: network,
-	}, nil
+		SSHHostPort: sshHostPort,
+		CPULimit:    cpu, MemoryMB: mem, PIDsLimit: pids, NetworkName: network,
+	}
+	if tg.SshEnabled {
+		spec.SSHInternalPort = tg.SshPort.Int32
+		if sshPassword != "" {
+			spec.Env["SSH_USER"] = tg.SshUser
+			spec.Env["SSH_PASSWORD"] = sshPassword
+			spec.Env["SSH_PORT"] = strconv.Itoa(int(tg.SshPort.Int32))
+		}
+	}
+	return spec, nil
+}
+
+// sshCredential mints the password injected into a new container together with
+// its encrypted form for the gamebox row. Targets without SSH get neither.
+func (s *Service) sshCredential(tg db.Target) (string, []byte, error) {
+	if !tg.SshEnabled {
+		return "", nil, nil
+	}
+	if s.credentials == nil {
+		return "", nil, errors.New("gamebox: SSH 凭据密钥未配置")
+	}
+	password, err := credential.GeneratePassword()
+	if err != nil {
+		return "", nil, err
+	}
+	ciphertext, err := s.credentials.Encrypt(password)
+	if err != nil {
+		return "", nil, err
+	}
+	return password, ciphertext, nil
 }
 
 func (s *Service) ensurePort(ctx context.Context, gb db.Gamebox) (int32, bool, error) {
@@ -803,7 +844,12 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		return ResetResult{}, err
 	}
 	portChanged := oldPort > 0 && port != oldPort
-	spec, err := buildSpec(claimed, tg, network, port)
+	sshPassword, sshCipher, err := s.sshCredential(tg)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	spec, err := buildSpec(claimed, tg, network, port, 0, sshPassword)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
@@ -825,6 +871,8 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 	defer cancelFinalize()
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
+		SshHostPort:           pgtype.Int4{},
+		SshPasswordCiphertext: sshCipher,
 	}); err != nil {
 		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
@@ -1004,6 +1052,7 @@ func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileR
 		}
 		if err := s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
 			ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
+			SshHostPort: gb.SshHostPort, SshPasswordCiphertext: gb.SshPasswordCiphertext,
 		}); err != nil {
 			report.Errors++
 			continue

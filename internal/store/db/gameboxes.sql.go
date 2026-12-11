@@ -426,18 +426,29 @@ func (q *Queries) SetGameboxRemoved(ctx context.Context, id int64) error {
 const setGameboxRunning = `-- name: SetGameboxRunning :exec
 UPDATE gameboxes
 SET status='running', container_id=$2::text,
-    host_port=$3::int, last_error='', updated_at=now()
+    host_port=$3::int,
+    ssh_host_port=$4,
+    ssh_password_ciphertext=$5,
+    last_error='', updated_at=now()
 WHERE id=$1
 `
 
 type SetGameboxRunningParams struct {
-	ID          int64  `json:"id"`
-	ContainerID string `json:"container_id"`
-	HostPort    int32  `json:"host_port"`
+	ID                    int64       `json:"id"`
+	ContainerID           string      `json:"container_id"`
+	HostPort              int32       `json:"host_port"`
+	SshHostPort           pgtype.Int4 `json:"ssh_host_port"`
+	SshPasswordCiphertext []byte      `json:"ssh_password_ciphertext"`
 }
 
 func (q *Queries) SetGameboxRunning(ctx context.Context, arg SetGameboxRunningParams) error {
-	_, err := q.db.Exec(ctx, setGameboxRunning, arg.ID, arg.ContainerID, arg.HostPort)
+	_, err := q.db.Exec(ctx, setGameboxRunning,
+		arg.ID,
+		arg.ContainerID,
+		arg.HostPort,
+		arg.SshHostPort,
+		arg.SshPasswordCiphertext,
+	)
 	return err
 }
 

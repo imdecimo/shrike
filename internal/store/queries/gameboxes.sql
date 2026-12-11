@@ -38,7 +38,10 @@ RETURNING *;
 -- name: SetGameboxRunning :exec
 UPDATE gameboxes
 SET status='running', container_id=sqlc.arg(container_id)::text,
-    host_port=sqlc.arg(host_port)::int, last_error='', updated_at=now()
+    host_port=sqlc.arg(host_port)::int,
+    ssh_host_port=sqlc.arg(ssh_host_port),
+    ssh_password_ciphertext=sqlc.arg(ssh_password_ciphertext),
+    last_error='', updated_at=now()
 WHERE id=$1;
 
 -- name: SetGameboxError :exec

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/credential"
 	"github.com/decimo/shrike/internal/store/storetest"
 )
 
@@ -45,9 +46,18 @@ func seedTeam(t *testing.T, pool *pgxpool.Pool, eventID int64, name, status stri
 func newTestService(pool *pgxpool.Pool, rt Runtime, ports PortPool) *Service {
 	return NewService(ServiceConfig{
 		Pool: pool, Runtime: rt, Ports: ports, Concurrency: 2,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Credentials: testCredentials,
 	})
 }
+
+var testCredentials = func() *credential.Keyring {
+	k, err := credential.NewKeyring([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		panic(err)
+	}
+	return k
+}()
 
 func TestProvisionCreatesOnlyApprovedTeamsAndEnabledTargets(t *testing.T) {
 	pool := storetest.NewDB(t)

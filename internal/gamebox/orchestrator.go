@@ -37,14 +37,19 @@ type Spec struct {
 	Image        string
 	InternalPort int32
 	HostPort     int32 // 0 means Docker-assigned; used by preflight
-	Env          map[string]string
-	CPULimit     float64
-	MemoryMB     int64
-	PIDsLimit    int64
-	NetworkName  string
-	Name         string
-	Command      []string
-	Preflight    bool
+	// SSHInternalPort is the port sshd listens on inside the container; 0 when
+	// the target does not enable SSH. SSHHostPort is the published host port
+	// and stays 0 until the SSH port is allocated.
+	SSHInternalPort int32
+	SSHHostPort     int32
+	Env             map[string]string
+	CPULimit        float64
+	MemoryMB        int64
+	PIDsLimit       int64
+	NetworkName     string
+	Name            string
+	Command         []string
+	Preflight       bool
 }
 
 func (s Spec) ContainerName() string {

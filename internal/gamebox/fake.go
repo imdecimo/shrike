@@ -176,6 +176,15 @@ func (f *Fake) File(containerID, path string) []byte {
 	return append([]byte(nil), f.files[containerID][path]...)
 }
 
+// SpecFor returns the spec the fake captured for a container. Tests use it to
+// inspect what would have been handed to Docker.
+func (f *Fake) SpecFor(containerID string) (Spec, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	spec, ok := f.specs[containerID]
+	return spec, ok
+}
+
 func (f *Fake) SetHostPort(containerID string, port int32) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
