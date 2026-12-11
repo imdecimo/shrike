@@ -251,6 +251,12 @@ export function PlayPage() {
                 <p className="mt-1 text-xs text-slate-400">
                   {box.host_port ? `端口 ${box.host_port}` : '等待分配端口'}
                 </p>
+                {box.ssh ? (
+                  <div className="mt-2 space-y-1 rounded bg-white/5 px-2 py-2 font-mono text-xs text-slate-300">
+                    <p>SSH {box.ssh.username}@{box.ssh.host} -p {box.ssh.port}</p>
+                    <p>密码 {box.ssh.password}</p>
+                  </div>
+                ) : null}
                 {box.flag ? (
                   <p className="mt-2 break-all rounded bg-white/5 px-2 py-1 font-mono text-xs text-cyan-200">
                     {box.flag}
