@@ -168,6 +168,7 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	su, _ := sessionFrom(r.Context())
+	role := h.eventRole(r.Context(), gb.EventID, su.UserID, su.Role)
 	result, err := h.gameboxes.Reset(r.Context(), gameboxID, &su.UserID)
 	switch {
 	case errors.Is(err, gamebox.ErrBusy):
@@ -186,6 +187,12 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("reset gamebox failed", "gamebox_id", gameboxID, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
+	}
+	// Referees must not learn SSH connection details; the fields are omitempty,
+	// so zeroing them removes the keys from the response.
+	if role == eventRoleReferee {
+		result.SSHHostPort = 0
+		result.SSHPortChanged = false
 	}
 	h.auditEvent(r, &su.UserID, gb.EventID, "gamebox.reset_requested", map[string]any{
 		"gamebox_id": gameboxID, "self": false, "port_changed": result.PortChanged, "host_port": result.HostPort,

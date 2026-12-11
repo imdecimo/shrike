@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,10 +36,10 @@ type sshAPIEnv struct {
 	blueSSHPort int32
 	redSSHPort  int32
 
-	adminTok string
-	refTok   string
-	blueTok  string
-	redTok   string
+	adminTok, adminCSRF string
+	refTok, refCSRF     string
+	blueTok             string
+	redTok              string
 }
 
 func newSSHAPIEnv(t *testing.T) sshAPIEnv {
@@ -75,8 +77,8 @@ func newSSHAPIEnv(t *testing.T) sshAPIEnv {
 
 	blueTok, _, blueID := newTestUserSession(t, pool, q, "blue", "user")
 	redTok, _, redID := newTestUserSession(t, pool, q, "red", "user")
-	adminTok, _, _ := newTestUserSession(t, pool, q, "admin", "platform_admin")
-	refTok, _, refID := newTestUserSession(t, pool, q, "ref", "user")
+	adminTok, adminCSRF, _ := newTestUserSession(t, pool, q, "admin", "platform_admin")
+	refTok, refCSRF, refID := newTestUserSession(t, pool, q, "ref", "user")
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO event_staff (event_id, user_id, role) VALUES ($1,$2,'referee')`, eventID, refID); err != nil {
 		t.Fatalf("insert referee: %v", err)
@@ -107,7 +109,8 @@ func newSSHAPIEnv(t *testing.T) sshAPIEnv {
 
 	env := sshAPIEnv{
 		pool: pool, h: h, eventID: eventID,
-		adminTok: adminTok, refTok: refTok,
+		adminTok: adminTok, adminCSRF: adminCSRF,
+		refTok: refTok, refCSRF: refCSRF,
 		blueTok: blueTok, redTok: redTok,
 	}
 	for _, team := range []struct {
@@ -267,6 +270,73 @@ func TestSSHHiddenWhenGameboxNotRunning(t *testing.T) {
 				t.Fatalf("running box lost its ssh")
 			}
 		}
+	}
+}
+
+func TestRefereeResetHidesSSHPortsAndAudit(t *testing.T) {
+	e := newSSHAPIEnv(t)
+	resetPath := "/api/admin/gameboxes/" + strconv.FormatInt(e.blueBoxID, 10) + "/reset"
+
+	// Referee reset: the response must not carry SSH port keys at all.
+	rec := postJSONCSRF(t, e.h, resetPath, e.refTok, e.refCSRF, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("referee reset status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{"ssh_host_port", "ssh_port_changed"} {
+		if strings.Contains(rec.Body.String(), key) {
+			t.Fatalf("referee reset response contains %q: %s", key, rec.Body.String())
+		}
+	}
+
+	// Force the admin reset to rotate the SSH port so both keys are non-zero.
+	var oldSSHPort int32
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT ssh_host_port FROM gameboxes WHERE id=$1`, e.blueBoxID).Scan(&oldSSHPort); err != nil {
+		t.Fatalf("load ssh port: %v", err)
+	}
+	if oldSSHPort == 0 {
+		t.Fatal("gamebox has no SSH port before admin reset")
+	}
+	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(int(oldSSHPort)))
+	if err != nil {
+		t.Skipf("cannot occupy SSH port %d: %v", oldSSHPort, err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	rec = postJSONCSRF(t, e.h, resetPath, e.adminTok, e.adminCSRF, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin reset status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var admin struct {
+		SSHHostPort    *int32 `json:"ssh_host_port"`
+		SSHPortChanged *bool  `json:"ssh_port_changed"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &admin); err != nil {
+		t.Fatalf("decode admin reset: %v body = %s", err, rec.Body.String())
+	}
+	if admin.SSHHostPort == nil || admin.SSHPortChanged == nil || !*admin.SSHPortChanged {
+		t.Fatalf("admin reset = %s, want ssh_host_port and ssh_port_changed", rec.Body.String())
+	}
+	if *admin.SSHHostPort == oldSSHPort {
+		t.Fatalf("admin reset SSH port unchanged at %d", oldSSHPort)
+	}
+
+	// The service-level reset audit must never carry SSH metadata.
+	var audited, leaked int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_logs WHERE action='gamebox.reset'`).Scan(&audited); err != nil {
+		t.Fatalf("count reset audits: %v", err)
+	}
+	if audited == 0 {
+		t.Fatal("no gamebox.reset audit rows")
+	}
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_logs WHERE action='gamebox.reset'
+		   AND (detail::text ILIKE '%ssh%' OR detail::text ILIKE '%password%')`).Scan(&leaked); err != nil {
+		t.Fatalf("count leaked audits: %v", err)
+	}
+	if leaked != 0 {
+		t.Fatalf("%d gamebox.reset audit rows contain SSH metadata", leaked)
 	}
 }
 

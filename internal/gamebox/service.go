@@ -857,8 +857,8 @@ type ResetResult struct {
 	HostPort       int32  `json:"host_port"`
 	PortChanged    bool   `json:"port_changed"`
 	OldPort        *int32 `json:"old_port,omitempty"`
-	SSHHostPort    int32  `json:"ssh_host_port"`
-	SSHPortChanged bool   `json:"ssh_port_changed"`
+	SSHHostPort    int32  `json:"ssh_host_port,omitempty"`
+	SSHPortChanged bool   `json:"ssh_port_changed,omitempty"`
 }
 
 func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (ResetResult, error) {
@@ -1003,9 +1003,6 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		"old_port":         oldPort,
 		"new_port":         handle.HostPort,
 		"port_changed":     portChanged,
-		"old_ssh_port":     oldSSHPort,
-		"new_ssh_port":     handle.SSHHostPort,
-		"ssh_port_changed": sshPortChanged,
 	})
 	return result, nil
 }
