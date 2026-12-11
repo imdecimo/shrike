@@ -273,6 +273,24 @@ func TestSSHHiddenWhenGameboxNotRunning(t *testing.T) {
 	}
 }
 
+func TestResetSSHPortsVisibleOnlyToAdmins(t *testing.T) {
+	result := gamebox.ResetResult{SSHHostPort: 2222, SSHPortChanged: true}
+	for _, tc := range []struct {
+		role    eventRole
+		visible bool
+	}{
+		{eventRoleNone, false},
+		{eventRoleReferee, false},
+		{eventRoleAdmin, true},
+		{eventRolePlatformRoot, true},
+	} {
+		got := maskSSHPorts(result, tc.role)
+		if (got.SSHHostPort != 0) != tc.visible || got.SSHPortChanged != tc.visible {
+			t.Errorf("role %q: masked result = %+v, want visible=%v", tc.role, got, tc.visible)
+		}
+	}
+}
+
 func TestRefereeResetHidesSSHPortsAndAudit(t *testing.T) {
 	e := newSSHAPIEnv(t)
 	resetPath := "/api/admin/gameboxes/" + strconv.FormatInt(e.blueBoxID, 10) + "/reset"

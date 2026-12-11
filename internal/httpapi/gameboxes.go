@@ -60,8 +60,9 @@ func (h *Handlers) listGameboxes(w http.ResponseWriter, r *http.Request) {
 	for _, box := range boxes {
 		item := adminGamebox{GameboxView: box}
 		// Referees never see credentials. Admins get them only for running
-		// boxes, and SSHCredential itself re-checks that SSH is enabled.
-		if showSSH && box.Status == "running" {
+		// boxes, and SSHCredential itself re-checks that SSH is enabled. An
+		// empty PUBLIC_HOST leaves no usable address, so omit the whole object.
+		if showSSH && h.cfg.PublicHost != "" && box.Status == "running" {
 			cred, credErr := h.gameboxes.SSHCredential(r.Context(), box.ID)
 			switch {
 			case credErr == nil:
@@ -78,6 +79,18 @@ func (h *Handlers) listGameboxes(w http.ResponseWriter, r *http.Request) {
 		counts[box.Status]++
 	}
 	writeJSON(w, http.StatusOK, gameboxesResponse{Gameboxes: items, Counts: counts})
+}
+
+// maskSSHPorts hides SSH fields from everyone except platform admins and event
+// admins. eventRole returns eventRoleNone when its lookup fails, so the
+// allow-list form keeps a transient error from leaking ports to a referee.
+func maskSSHPorts(result gamebox.ResetResult, role eventRole) gamebox.ResetResult {
+	if role == eventRolePlatformRoot || role == eventRoleAdmin {
+		return result
+	}
+	result.SSHHostPort = 0
+	result.SSHPortChanged = false
+	return result
 }
 
 func (h *Handlers) provisionGameboxes(w http.ResponseWriter, r *http.Request) {
@@ -188,12 +201,7 @@ func (h *Handlers) resetGamebox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务器错误")
 		return
 	}
-	// Referees must not learn SSH connection details; the fields are omitempty,
-	// so zeroing them removes the keys from the response.
-	if role == eventRoleReferee {
-		result.SSHHostPort = 0
-		result.SSHPortChanged = false
-	}
+	result = maskSSHPorts(result, role)
 	h.auditEvent(r, &su.UserID, gb.EventID, "gamebox.reset_requested", map[string]any{
 		"gamebox_id": gameboxID, "self": false, "port_changed": result.PortChanged, "host_port": result.HostPort,
 	})

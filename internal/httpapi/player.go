@@ -166,7 +166,7 @@ func (h *Handlers) myGameboxes(w http.ResponseWriter, r *http.Request) {
 		}
 		// Credentials are only meaningful once the container is running and
 		// both the stored ciphertext and the published port exist.
-		if h.gameboxes != nil && row.Status == "running" && row.SshEnabled &&
+		if h.gameboxes != nil && h.cfg.PublicHost != "" && row.Status == "running" && row.SshEnabled &&
 			row.SshHostPort.Valid && len(row.SshPasswordCiphertext) > 0 {
 			cred, err := h.gameboxes.SSHCredential(r.Context(), row.ID)
 			switch {

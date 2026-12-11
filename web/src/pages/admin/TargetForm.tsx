@@ -87,17 +87,12 @@ const schema = z
     enabled: z.boolean(),
     order_index: integerField('排序值', 0, 2147483647),
     ssh_enabled: z.boolean(),
-    ssh_port: z
-      .number({ message: '请输入数字' })
-      .int('请输入整数')
-      .min(1, 'SSH 端口需在 1–65535 之间')
-      .max(65535, 'SSH 端口需在 1–65535 之间')
-      .nullable(),
-    ssh_user: z
-      .string()
-      .min(1, 'SSH 用户需为 1–32 个非空白、非冒号字符')
-      .max(32, 'SSH 用户需为 1–32 个非空白、非冒号字符')
-      .regex(/^[^\s:]+$/, 'SSH 用户需为 1–32 个非空白、非冒号字符'),
+    // SSH fields are only validated while SSH is enabled; see superRefine.
+    ssh_port: z.preprocess(
+      (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null),
+      z.number().nullable(),
+    ),
+    ssh_user: z.string(),
   })
   .superRefine((values, ctx) => {
     const addIssue = (path: (string | number)[], message: string) => {
@@ -134,12 +129,17 @@ const schema = z
       addIssue(['checker_type'], 'Flag 由 Checker 判定时 Checker 必须是脚本')
     }
 
-    if (
-      values.ssh_enabled &&
-      values.ssh_port != null &&
-      values.ssh_port === values.internal_port
-    ) {
-      addIssue(['ssh_port'], 'SSH 端口不能与服务端口相同')
+    if (values.ssh_enabled) {
+      const sshPort = values.ssh_port ?? 22
+      if (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+        addIssue(['ssh_port'], 'SSH 端口需在 1–65535 之间')
+      } else if (sshPort === values.internal_port) {
+        addIssue(['ssh_port'], 'SSH 端口不能与服务端口相同')
+      }
+      const sshUser = values.ssh_user.trim()
+      if (sshUser.length < 1 || sshUser.length > 32 || /[\s:]/.test(sshUser)) {
+        addIssue(['ssh_user'], 'SSH 用户需为 1–32 个非空白、非冒号字符')
+      }
     }
 
     if (values.checker_type === 'script') {

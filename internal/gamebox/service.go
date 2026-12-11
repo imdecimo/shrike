@@ -401,6 +401,11 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		st, inspectErr := s.rt.Inspect(ctx, handle)
 		switch {
 		case inspectErr == nil && st.Running:
+			if !tg.SshEnabled {
+				if err := s.releasePortKind(ctx, gb, "ssh"); err != nil {
+					return false, err
+				}
+			}
 			fctx, cancel := finalizeContext()
 			defer cancel()
 			return false, s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
@@ -480,7 +485,20 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		"container_id": handle.ContainerID,
 		"host_port":    handle.HostPort,
 	})
+	if len(sshCipher) > 0 {
+		s.auditSSHRotated(gb.EventID, gameboxID, nil)
+	}
 	return true, nil
+}
+
+// auditSSHRotated records that a fresh password replaced the previous one. The
+// detail stays limited to the identifiers: passwords and ports never enter the
+// audit log.
+func (s *Service) auditSSHRotated(eventID, gameboxID int64, actor *int64) {
+	s.audit(eventID, gameboxID, actor, "gamebox.ssh.rotated", map[string]any{
+		"gamebox_id": gameboxID,
+		"event_id":   eventID,
+	})
 }
 
 func buildSpec(gb db.Gamebox, tg db.Target, network string, port, sshHostPort int32, sshPassword string) (Spec, error) {
@@ -586,8 +604,22 @@ func (s *Service) ensurePorts(ctx context.Context, gb db.Gamebox, tg db.Target) 
 	}
 	if tg.SshEnabled {
 		sshPort, _, err = s.ensurePortKind(ctx, gb, "ssh")
+		return servicePort, sshPort, err
 	}
-	return servicePort, sshPort, err
+	if err := s.releasePortKind(ctx, gb, "ssh"); err != nil {
+		return 0, 0, err
+	}
+	return servicePort, 0, nil
+}
+
+// releasePortKind frees the gamebox's allocation of one kind. Disabling SSH on
+// a target must not keep the old SSH port reserved for the rest of the event.
+func (s *Service) releasePortKind(ctx context.Context, gb db.Gamebox, kind string) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM port_allocations WHERE gamebox_id=$1 AND kind=$2`, gb.ID, kind)
+		return err
+	})
 }
 
 func (s *Service) ensurePortKind(ctx context.Context, gb db.Gamebox, kind string) (int32, bool, error) {
@@ -953,7 +985,9 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		return ResetResult{}, err
 	}
 	portChanged := oldPort > 0 && port != oldPort
-	sshPortChanged := oldSSHPort > 0 && sshPort != oldSSHPort
+	// A box that gains its first SSH port has changed too, even though the old
+	// port was zero.
+	sshPortChanged := sshPort > 0 && sshPort != oldSSHPort
 	sshPassword, sshCipher, err := s.sshCredential(tg)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
@@ -969,7 +1003,7 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		newPort, newSSHPort, allocErr := s.reallocatePorts(ctx, claimed, tg)
 		if allocErr == nil {
 			portChanged = portChanged || (oldPort > 0 && newPort != oldPort)
-			sshPortChanged = sshPortChanged || (oldSSHPort > 0 && newSSHPort != oldSSHPort)
+			sshPortChanged = sshPortChanged || (newSSHPort > 0 && newSSHPort != oldSSHPort)
 			spec.HostPort, spec.SSHHostPort = newPort, newSSHPort
 			handle, err = s.rt.Create(ctx, spec)
 		}
@@ -996,6 +1030,9 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 	}
 	if oldPort > 0 {
 		result.OldPort = &oldPort
+	}
+	if len(sshCipher) > 0 {
+		s.auditSSHRotated(claimed.EventID, claimed.ID, actor)
 	}
 	s.audit(claimed.EventID, claimed.ID, actor, "gamebox.reset", map[string]any{
 		"old_container_id": textFrom(claimed.ContainerID),

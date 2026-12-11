@@ -2,7 +2,9 @@ package gamebox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -162,6 +164,131 @@ func TestResetRotatesSSHPassword(t *testing.T) {
 	}
 	if got != second {
 		t.Fatalf("stored password = %q, want rotated password %q", got, second)
+	}
+}
+
+func TestSSHPasswordRotationIsAudited(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, _ := seedSSHServiceEvent(t, pool, "running")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	fake := NewFake()
+	svc := newTestService(pool, fake, PortPool{Start: 19620, End: 19630})
+	box := provisionOneBox(t, svc, eventID)
+	if _, err := svc.Reset(context.Background(), box.ID, nil); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	rows, err := pool.Query(context.Background(),
+		`SELECT detail FROM audit_logs WHERE action='gamebox.ssh.rotated' AND target_id=$1 ORDER BY id`,
+		strconv.FormatInt(box.ID, 10))
+	if err != nil {
+		t.Fatalf("load rotation audits: %v", err)
+	}
+	defer rows.Close()
+	var audits int
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan audit detail: %v", err)
+		}
+		var detail map[string]any
+		if err := json.Unmarshal(raw, &detail); err != nil {
+			t.Fatalf("decode audit detail %s: %v", raw, err)
+		}
+		if len(detail) != 2 || detail["gamebox_id"] == nil || detail["event_id"] == nil {
+			t.Fatalf("audit detail = %s, want only gamebox_id and event_id", raw)
+		}
+		audits++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate rotation audits: %v", err)
+	}
+	if audits != 2 {
+		t.Fatalf("rotation audits = %d, want one for provision and one for reset", audits)
+	}
+}
+
+func TestResetReleasesSSHPortWhenSSHDisabled(t *testing.T) {
+	pool := storetest.NewDB(t)
+	eventID, targetID := seedSSHServiceEvent(t, pool, "running")
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	fake := NewFake()
+	svc := newTestService(pool, fake, PortPool{Start: 19640, End: 19650})
+	box := provisionOneBox(t, svc, eventID)
+
+	var allocated int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM port_allocations WHERE gamebox_id=$1 AND kind='ssh'`, box.ID).Scan(&allocated); err != nil {
+		t.Fatalf("count ssh allocations: %v", err)
+	}
+	if allocated != 1 {
+		t.Fatalf("ssh allocations before reset = %d, want 1", allocated)
+	}
+
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE targets SET ssh_enabled=false, ssh_port=NULL WHERE id=$1`, targetID); err != nil {
+		t.Fatalf("disable ssh: %v", err)
+	}
+	res, err := svc.Reset(context.Background(), box.ID, nil)
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if res.SSHHostPort != 0 || res.SSHPortChanged {
+		t.Fatalf("reset result = %+v, want no SSH port", res)
+	}
+
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM port_allocations WHERE gamebox_id=$1 AND kind='ssh'`, box.ID).Scan(&allocated); err != nil {
+		t.Fatalf("count ssh allocations: %v", err)
+	}
+	if allocated != 0 {
+		t.Fatalf("ssh allocations after reset = %d, want 0", allocated)
+	}
+	var sshHostPort *int32
+	if err := pool.QueryRow(context.Background(),
+		`SELECT ssh_host_port FROM gameboxes WHERE id=$1`, box.ID).Scan(&sshHostPort); err != nil {
+		t.Fatalf("load ssh_host_port: %v", err)
+	}
+	if sshHostPort != nil {
+		t.Fatalf("ssh_host_port = %d, want NULL", *sshHostPort)
+	}
+	var serviceAllocations int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM port_allocations WHERE gamebox_id=$1 AND kind='service'`, box.ID).Scan(&serviceAllocations); err != nil {
+		t.Fatalf("count service allocations: %v", err)
+	}
+	if serviceAllocations != 1 {
+		t.Fatalf("service allocations after reset = %d, want 1", serviceAllocations)
+	}
+}
+
+func TestResetReportsFirstSSHPort(t *testing.T) {
+	pool := storetest.NewDB(t)
+	var eventID int64
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO events (name, screen_token, status) VALUES ('first-ssh', gen_random_uuid()::text, 'running') RETURNING id`).
+		Scan(&eventID); err != nil {
+		t.Fatalf("insert event: %v", err)
+	}
+	targetID := seedSSHTarget(t, pool, eventID, false)
+	seedTeam(t, pool, eventID, "Blue", "approved")
+
+	fake := NewFake()
+	svc := newTestService(pool, fake, PortPool{Start: 19660, End: 19670})
+	box := provisionOneBox(t, svc, eventID)
+
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE targets SET ssh_enabled=true, ssh_port=22 WHERE id=$1`, targetID); err != nil {
+		t.Fatalf("enable ssh: %v", err)
+	}
+	res, err := svc.Reset(context.Background(), box.ID, nil)
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if res.SSHHostPort == 0 || !res.SSHPortChanged {
+		t.Fatalf("reset result = %+v, want the first SSH port reported as changed", res)
 	}
 }
 

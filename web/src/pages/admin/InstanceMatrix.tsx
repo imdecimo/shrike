@@ -1,3 +1,4 @@
+import { CopyButton } from '@/components/CopyButton'
 import { Button } from '@/components/ui/button'
 import type { CheckState, GameboxView } from '@/lib/types'
 
@@ -96,14 +97,26 @@ export function InstanceMatrix({
                   <span className="text-slate-500">—</span>
                 ) : (
                   sshBoxes.map((entry) => (
-                    <div key={entry.id}>
-                      <p
-                        className="truncate"
-                        title={`${entry.targetName}: ${entry.ssh.username}@${entry.ssh.host}:${entry.ssh.port}`}
-                      >
-                        {entry.targetName} {entry.ssh.username}@{entry.ssh.host}:{entry.ssh.port}
-                      </p>
-                      <p className="break-all text-slate-400">密码 {entry.ssh.password}</p>
+                    <div key={entry.id} className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <p
+                          className="truncate"
+                          title={`${entry.targetName}: ${entry.ssh.username}@${entry.ssh.host}:${entry.ssh.port}`}
+                        >
+                          {entry.targetName} {entry.ssh.username}@{entry.ssh.host}:{entry.ssh.port}
+                        </p>
+                        <CopyButton
+                          text={`ssh ${entry.ssh.username}@${entry.ssh.host} -p ${entry.ssh.port}`}
+                          label={`复制 ${entry.targetName} SSH 命令`}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <p className="break-all text-slate-400">密码 {entry.ssh.password}</p>
+                        <CopyButton
+                          text={entry.ssh.password}
+                          label={`复制 ${entry.targetName} SSH 密码`}
+                        />
+                      </div>
                     </div>
                   ))
                 )}

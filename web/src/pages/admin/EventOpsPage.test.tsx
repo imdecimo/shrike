@@ -469,6 +469,33 @@ describe('EventOpsPage', () => {
     expect(wsOnlyCell.getAttribute('aria-label')).toContain('宕机')
   })
 
+  it('drops SSH credentials when the live status leaves running', async () => {
+    vi.mocked(consoleApi.gameboxes).mockResolvedValue({
+      gameboxes: [
+        {
+          ...blueBox,
+          ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 's3cret' },
+        },
+      ],
+      counts: {},
+    })
+    renderPage()
+    expect(await screen.findByText('密码 s3cret')).toBeInTheDocument()
+    await waitFor(() => expect(realtime.handler).not.toBeNull())
+    act(() => {
+      realtime.handler!({
+        type: 'snapshot', topic: 'gameboxes', seq: 2, at: '',
+        data: {
+          gameboxes: [
+            { id: 9, team_id: 1, team_name: 'Blue', target_id: 10, target_name: 'shop', status: 'stopped' },
+          ],
+          checks: [],
+        },
+      })
+    })
+    await waitFor(() => expect(screen.queryByText('密码 s3cret')).not.toBeInTheDocument())
+  })
+
   it('refetches rounds when the live round changes over the socket', async () => {
     vi.mocked(consoleApi.rounds).mockResolvedValue({ rounds: [runningRound] })
     renderPage()

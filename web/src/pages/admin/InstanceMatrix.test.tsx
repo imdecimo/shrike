@@ -103,6 +103,27 @@ describe('InstanceMatrix', () => {
     expect(screen.getByText('—')).toBeInTheDocument()
   })
 
+  it('copies each SSH command and password', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    render(
+      <InstanceMatrix
+        boxes={[box({ id: 9, ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 's3cret' } })]}
+        checks={{}}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '复制 shop SSH 命令' }))
+    fireEvent.click(screen.getByRole('button', { name: '复制 shop SSH 密码' }))
+    expect(writeText).toHaveBeenCalledWith('ssh root@10.0.0.5 -p 2222')
+    expect(writeText).toHaveBeenCalledWith('s3cret')
+  })
+
   it('labels SSH entries with their target when a team runs several boxes', () => {
     render(
       <InstanceMatrix

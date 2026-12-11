@@ -256,6 +256,22 @@ describe('TargetForm', () => {
     })
   })
 
+  it('ignores invalid SSH fields while SSH is disabled', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 用户'), { target: { value: 'bad user:name' } })
+    fireEvent.change(screen.getByLabelText('SSH 端口'), { target: { value: '0' } })
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('SSH 用户需为 1–32 个非空白、非冒号字符')).not.toBeInTheDocument()
+    expect(screen.queryByText('SSH 端口需在 1–65535 之间')).not.toBeInTheDocument()
+  })
+
   it('rejects an SSH port equal to the internal port', async () => {
     const onSubmit = vi.fn()
     render(<TargetForm onSubmit={onSubmit} />)

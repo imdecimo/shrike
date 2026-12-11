@@ -94,6 +94,22 @@ describe('PlayPage', () => {
     expect(await screen.findByText(/得分 \+50/)).toBeInTheDocument()
   })
 
+  it('copies the SSH command and password from the player card', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderPage()
+    await screen.findByText('SSH root@10.0.0.5 -p 2222')
+
+    fireEvent.click(screen.getByRole('button', { name: '复制 SSH 命令' }))
+    fireEvent.click(screen.getByRole('button', { name: '复制 SSH 密码' }))
+
+    expect(writeText).toHaveBeenCalledWith('ssh root@10.0.0.5 -p 2222')
+    expect(writeText).toHaveBeenCalledWith('s3cret-pass')
+  })
+
   it('does not render an SSH block when the box has no credentials', async () => {
     vi.mocked(playerApi.gameboxes).mockResolvedValue({
       gameboxes: [{ id: 9, target_name: 'shop', host_port: 31001, status: 'running' }],

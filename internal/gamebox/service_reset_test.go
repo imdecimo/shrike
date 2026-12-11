@@ -57,18 +57,18 @@ func TestResetReusesPortAndReplacesContainer(t *testing.T) {
 
 func TestResetReallocatesWhenPortIsBusy(t *testing.T) {
 	pool := storetest.NewDB(t)
-	eventID, _ := seedServiceEvent(t, pool, "running")
+	eventID, _ := seedSSHServiceEvent(t, pool, "running")
 	seedTeam(t, pool, eventID, "Blue", "approved")
 	fake := NewFake()
 	svc := newTestService(pool, fake, PortPool{Start: 19140, End: 19150})
 	before := provisionOneBox(t, svc, eventID)
 
-	// A pre-existing SSH allocation must survive a service-port reallocation.
-	const sshPort = int32(19151)
-	if _, err := pool.Exec(context.Background(),
-		`INSERT INTO port_allocations (port, event_id, gamebox_id, kind) VALUES ($1,$2,$3,'ssh')`,
-		sshPort, eventID, before.ID); err != nil {
-		t.Fatalf("seed ssh allocation: %v", err)
+	// The SSH allocation must survive a service-port reallocation.
+	var sshPort int32
+	if err := pool.QueryRow(context.Background(),
+		`SELECT port FROM port_allocations WHERE gamebox_id=$1 AND kind='ssh'`,
+		before.ID).Scan(&sshPort); err != nil {
+		t.Fatalf("load ssh allocation: %v", err)
 	}
 
 	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(int(*before.HostPort)))
