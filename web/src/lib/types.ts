@@ -57,6 +57,9 @@ export type Target = {
   defense_points: number | null
   enabled: boolean
   order_index: number
+  ssh_enabled: boolean
+  ssh_port: number | null
+  ssh_user: string
   created_at: string
   updated_at: string
 }

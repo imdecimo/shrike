@@ -62,7 +62,7 @@ func (q *Queries) DeletePortAllocationsForGamebox(ctx context.Context, gameboxID
 }
 
 const getPortAllocationForGamebox = `-- name: GetPortAllocationForGamebox :many
-SELECT port, event_id, gamebox_id, created_at FROM port_allocations WHERE gamebox_id = $1::bigint
+SELECT port, event_id, gamebox_id, created_at, kind FROM port_allocations WHERE gamebox_id = $1::bigint
 `
 
 func (q *Queries) GetPortAllocationForGamebox(ctx context.Context, gameboxID int64) ([]PortAllocation, error) {
@@ -79,6 +79,7 @@ func (q *Queries) GetPortAllocationForGamebox(ctx context.Context, gameboxID int
 			&i.EventID,
 			&i.GameboxID,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

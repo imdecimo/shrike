@@ -216,6 +216,12 @@ func TestM2AllocatePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllocatePort #1: %v", err)
 	}
+	// One allocation per (gamebox, kind); free the service slot by marking the
+	// first port as the SSH port before allocating the second.
+	if _, err := pool.Exec(ctx,
+		`UPDATE port_allocations SET kind='ssh' WHERE port=$1`, p1); err != nil {
+		t.Fatalf("mark ssh allocation: %v", err)
+	}
 	p2, err := allocate(46000, 46010)
 	if err != nil {
 		t.Fatalf("AllocatePort #2: %v", err)
@@ -230,6 +236,9 @@ func TestM2AllocatePort(t *testing.T) {
 	}
 	if allocs[0].Port != 46000 || allocs[1].Port != 46001 || allocs[0].EventID != eventID {
 		t.Fatalf("allocations = %+v, want 46000/46001 for event %d", allocs, eventID)
+	}
+	if allocs[0].Kind != "ssh" || allocs[1].Kind != "service" {
+		t.Fatalf("allocation kinds = %q/%q, want ssh/service", allocs[0].Kind, allocs[1].Kind)
 	}
 	total, err := q.CountPortAllocationsByEvent(ctx, eventID)
 	if err != nil || total != 2 {

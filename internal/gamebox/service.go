@@ -514,20 +514,47 @@ func (s *Service) ensurePort(ctx context.Context, gb db.Gamebox) (int32, bool, e
 	return port, false, err
 }
 
-// allocatePort hands the gamebox a fresh port in one transaction. The new
-// allocation is inserted before stale rows are deleted: PortPool.Allocate
-// returns the lowest free port, so releasing first would hand back the very
-// port Docker just rejected.
+// allocatePort hands the gamebox a fresh port in one transaction. The unique
+// (gamebox_id, kind) index allows one service row per gamebox, so the stale
+// rows are detached instead of replaced: they keep the rejected port reserved
+// while the pool picks a new one, then they are deleted. Releasing the port
+// first would hand back the very port Docker just rejected.
 func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
 	var port int32
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT port FROM port_allocations WHERE gamebox_id=$1`, gb.ID)
+		if err != nil {
+			return err
+		}
+		var stale []int32
+		for rows.Next() {
+			var p int32
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return err
+			}
+			stale = append(stale, p)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(stale) > 0 {
+			if _, err := tx.Exec(ctx,
+				`UPDATE port_allocations SET gamebox_id=NULL WHERE gamebox_id=$1`, gb.ID); err != nil {
+				return err
+			}
+		}
 		allocated, err := s.ports.Allocate(ctx, tx, gb.EventID, gb.ID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM port_allocations WHERE gamebox_id=$1 AND port<>$2`, gb.ID, allocated); err != nil {
-			return err
+		if len(stale) > 0 {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM port_allocations WHERE gamebox_id IS NULL AND port = ANY($1)`, stale); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, allocated); err != nil {

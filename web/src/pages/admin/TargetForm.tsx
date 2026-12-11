@@ -30,6 +30,9 @@ export type TargetFormPayload = {
   defense_points: number | null
   enabled: boolean
   order_index: number
+  ssh_enabled: boolean
+  ssh_port: number | null
+  ssh_user: string
 }
 
 type TargetFormProps = {
@@ -83,6 +86,18 @@ const schema = z
     defense_points: z.string(),
     enabled: z.boolean(),
     order_index: integerField('排序值', 0, 2147483647),
+    ssh_enabled: z.boolean(),
+    ssh_port: z
+      .number({ message: '请输入数字' })
+      .int('请输入整数')
+      .min(1, 'SSH 端口需在 1–65535 之间')
+      .max(65535, 'SSH 端口需在 1–65535 之间')
+      .nullable(),
+    ssh_user: z
+      .string()
+      .min(1, 'SSH 用户需为 1–32 个非空白、非冒号字符')
+      .max(32, 'SSH 用户需为 1–32 个非空白、非冒号字符')
+      .regex(/^[^\s:]+$/, 'SSH 用户需为 1–32 个非空白、非冒号字符'),
   })
   .superRefine((values, ctx) => {
     const addIssue = (path: (string | number)[], message: string) => {
@@ -117,6 +132,14 @@ const schema = z
 
     if (values.flag_delivery === 'checker' && values.checker_type !== 'script') {
       addIssue(['checker_type'], 'Flag 由 Checker 判定时 Checker 必须是脚本')
+    }
+
+    if (
+      values.ssh_enabled &&
+      values.ssh_port != null &&
+      values.ssh_port === values.internal_port
+    ) {
+      addIssue(['ssh_port'], 'SSH 端口不能与服务端口相同')
     }
 
     if (values.checker_type === 'script') {
@@ -168,6 +191,9 @@ function initialValues(initial?: Target): FormValues {
     defense_points: initial?.defense_points != null ? String(initial.defense_points) : '',
     enabled: initial?.enabled ?? true,
     order_index: initial?.order_index ?? 0,
+    ssh_enabled: initial?.ssh_enabled ?? false,
+    ssh_port: initial?.ssh_port ?? 22,
+    ssh_user: initial?.ssh_user ?? 'root',
   }
 }
 
@@ -215,6 +241,9 @@ export function TargetForm({
         values.defense_points.trim() === '' ? null : Number(values.defense_points.trim()),
       enabled: values.enabled,
       order_index: values.order_index,
+      ssh_enabled: values.ssh_enabled,
+      ssh_port: values.ssh_enabled ? (values.ssh_port ?? 22) : null,
+      ssh_user: values.ssh_user.trim(),
     }
     try {
       await onSubmit(payload)
@@ -269,6 +298,46 @@ export function TargetForm({
             {...register('order_index', { valueAsNumber: true })}
           />
           <FormError message={errors.order_index?.message} />
+        </div>
+
+        <div className="space-y-2 sm:col-span-2">
+          <div className="flex items-center gap-2">
+            <input
+              id="target-ssh-enabled"
+              type="checkbox"
+              className="size-4 rounded border-white/20 bg-white/5 accent-cyan-400"
+              {...register('ssh_enabled')}
+            />
+            <Label htmlFor="target-ssh-enabled">启用 SSH</Label>
+          </div>
+          <p className="text-xs text-slate-500">
+            镜像必须读取 `SSH_USER` / `SSH_PASSWORD` / `SSH_PORT` 并启动 sshd，否则 SSH 不可用。
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="target-ssh-user">SSH 用户</Label>
+          <Input
+            id="target-ssh-user"
+            aria-invalid={Boolean(errors.ssh_user)}
+            {...register('ssh_user')}
+          />
+          <FormError message={errors.ssh_user?.message} />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="target-ssh-port">SSH 端口</Label>
+          <Input
+            id="target-ssh-port"
+            type="number"
+            min={1}
+            max={65535}
+            aria-invalid={Boolean(errors.ssh_port)}
+            {...register('ssh_port', {
+              setValueAs: (value) => (value === '' || value == null ? null : Number(value)),
+            })}
+          />
+          <FormError message={errors.ssh_port?.message} />
         </div>
 
         <div className="space-y-2 sm:col-span-2">

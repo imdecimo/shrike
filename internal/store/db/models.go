@@ -106,6 +106,8 @@ type Gamebox struct {
 	LastError             string             `json:"last_error"`
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	SshHostPort           pgtype.Int4        `json:"ssh_host_port"`
+	SshPasswordCiphertext []byte             `json:"ssh_password_ciphertext"`
 }
 
 type Job struct {
@@ -128,6 +130,7 @@ type PortAllocation struct {
 	EventID   int64              `json:"event_id"`
 	GameboxID pgtype.Int8        `json:"gamebox_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Kind      string             `json:"kind"`
 }
 
 type Round struct {
@@ -205,6 +208,9 @@ type Target struct {
 	OrderIndex    int32              `json:"order_index"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	SshEnabled    bool               `json:"ssh_enabled"`
+	SshPort       pgtype.Int4        `json:"ssh_port"`
+	SshUser       string             `json:"ssh_user"`
 }
 
 type Team struct {

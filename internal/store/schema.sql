@@ -121,7 +121,14 @@ CREATE TABLE targets (
     order_index    INTEGER NOT NULL DEFAULT 0,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (event_id, name)
+    ssh_enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+    ssh_port       INTEGER,
+    ssh_user       TEXT NOT NULL DEFAULT 'root',
+    UNIQUE (event_id, name),
+    CONSTRAINT targets_ssh_port_check CHECK (
+        (ssh_enabled = FALSE AND ssh_port IS NULL)
+        OR (ssh_enabled = TRUE AND ssh_port BETWEEN 1 AND 65535 AND ssh_port <> internal_port)
+    )
 );
 
 CREATE TABLE gameboxes (
@@ -139,6 +146,8 @@ CREATE TABLE gameboxes (
     last_error              TEXT NOT NULL DEFAULT '',
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ssh_host_port           INTEGER CHECK (ssh_host_port BETWEEN 1 AND 65535),
+    ssh_password_ciphertext BYTEA,
     UNIQUE (event_id, team_id, target_id)
 );
 
@@ -146,7 +155,8 @@ CREATE TABLE port_allocations (
     port       INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535),
     event_id   BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     gamebox_id BIGINT REFERENCES gameboxes(id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    kind       TEXT NOT NULL DEFAULT 'service' CHECK (kind IN ('service','ssh'))
 );
 
 CREATE TABLE jobs (

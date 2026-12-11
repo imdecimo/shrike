@@ -63,6 +63,9 @@ type Input struct {
 	DefensePoints *int              `json:"defense_points"`
 	Enabled       bool              `json:"enabled"`
 	OrderIndex    int               `json:"order_index"`
+	SSHEnabled    bool              `json:"ssh_enabled"`
+	SSHPort       int               `json:"ssh_port"`
+	SSHUser       string            `json:"ssh_user"`
 }
 
 // FromDB converts a stored target row into Input. Malformed JSON is left for
@@ -81,6 +84,11 @@ func FromDB(t db.Target) Input {
 		AttackPoints:  int(t.AttackPoints),
 		Enabled:       t.Enabled,
 		OrderIndex:    int(t.OrderIndex),
+		SSHEnabled:    t.SshEnabled,
+		SSHUser:       t.SshUser,
+	}
+	if t.SshPort.Valid {
+		in.SSHPort = int(t.SshPort.Int32)
 	}
 	if t.FlagFilePath.Valid {
 		in.FlagFilePath = t.FlagFilePath.String
@@ -119,6 +127,22 @@ func ValidateDB(t db.Target, checkerDir string) []FieldError {
 	return append(errs, Validate(in, checkerDir)...)
 }
 
+// NormalizeSSH applies the SSH defaults shared by validation and storage. An
+// enabled target without a port uses 22; a disabled target stores no port.
+func NormalizeSSH(in Input) Input {
+	if in.SSHEnabled {
+		if in.SSHPort == 0 {
+			in.SSHPort = 22
+		}
+		return in
+	}
+	in.SSHPort = 0
+	if in.SSHUser == "" {
+		in.SSHUser = "root"
+	}
+	return in
+}
+
 // Validate checks one target definition against the M1 rules and returns all
 // field errors found, in a stable order.
 func Validate(in Input, checkerDir string) []FieldError {
@@ -126,6 +150,7 @@ func Validate(in Input, checkerDir string) []FieldError {
 	add := func(field, message string) {
 		errs = append(errs, FieldError{Field: field, Message: message})
 	}
+	in = NormalizeSSH(in)
 
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
@@ -200,6 +225,17 @@ func Validate(in Input, checkerDir string) []FieldError {
 	}
 	if in.OrderIndex < 0 || in.OrderIndex > orderIndexMax {
 		add("order_index", fmt.Sprintf("排序值需在 0–%d 之间", orderIndexMax))
+	}
+	if in.SSHEnabled {
+		if in.SSHPort < 1 || in.SSHPort > 65535 {
+			add("ssh_port", "SSH 端口需在 1–65535 之间")
+		} else if in.SSHPort == in.InternalPort {
+			add("ssh_port", "SSH 端口不能与服务端口相同")
+		}
+		if strings.TrimSpace(in.SSHUser) == "" || utf8.RuneCountInString(in.SSHUser) > 32 ||
+			strings.ContainsAny(in.SSHUser, " \t\r\n:") {
+			add("ssh_user", "SSH 用户需为 1–32 个非空白、非冒号字符")
+		}
 	}
 	return errs
 }

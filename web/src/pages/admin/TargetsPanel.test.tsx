@@ -31,6 +31,9 @@ function sampleTarget(overrides: Partial<Target> = {}): Target {
     defense_points: 30,
     enabled: true,
     order_index: 0,
+    ssh_enabled: false,
+    ssh_port: null,
+    ssh_user: 'root',
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -154,6 +157,9 @@ describe('TargetsPanel', () => {
       defense_points: null,
       enabled: true,
       order_index: 0,
+      ssh_enabled: false,
+      ssh_port: null,
+      ssh_user: 'root',
     })
     await waitFor(() => expect(screen.queryByLabelText('靶机名称')).not.toBeInTheDocument())
     expect(

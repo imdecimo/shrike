@@ -41,6 +41,9 @@ type targetJSON struct {
 	DefensePoints *int              `json:"defense_points"`
 	Enabled       bool              `json:"enabled"`
 	OrderIndex    int               `json:"order_index"`
+	SSHEnabled    bool              `json:"ssh_enabled"`
+	SSHPort       *int              `json:"ssh_port"`
+	SSHUser       string            `json:"ssh_user"`
 }
 
 func writeTargetChecker(t *testing.T, dir, name string, mode os.FileMode) string {
@@ -326,6 +329,142 @@ func TestTargetCreateValidation(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("targets inserted despite validation errors: %d", count)
 	}
+}
+
+func TestTargetSSHConfig(t *testing.T) {
+	pool, q, h, _ := newTargetTestServer(t)
+	rootToken, rootCSRF, _ := newTestUserSession(t, pool, q, "root", "platform_admin")
+	ev := createTestEvent(t, h, rootToken, rootCSRF, map[string]any{"name": "SSH"})
+
+	plain := mustCreateTarget(t, h, ev.ID, rootToken, rootCSRF, scriptTargetBody("plain"))
+	if plain.SSHEnabled || plain.SSHPort != nil || plain.SSHUser != "root" {
+		t.Fatalf("plain target ssh = %+v", plain)
+	}
+
+	body := scriptTargetBody("ssh-default")
+	body["ssh_enabled"] = true
+	created := mustCreateTarget(t, h, ev.ID, rootToken, rootCSRF, body)
+	if !created.SSHEnabled || created.SSHPort == nil || *created.SSHPort != 22 || created.SSHUser != "root" {
+		t.Fatalf("default ssh config = %+v", created)
+	}
+	row, err := q.GetTarget(context.Background(), created.ID)
+	if err != nil {
+		t.Fatalf("GetTarget: %v", err)
+	}
+	if !row.SshPort.Valid || row.SshPort.Int32 != 22 {
+		t.Fatalf("stored ssh_port = %+v, want 22", row.SshPort)
+	}
+
+	custom := scriptTargetBody("ssh-custom")
+	custom["ssh_enabled"] = true
+	custom["ssh_port"] = 2222
+	custom["ssh_user"] = "player"
+	created = mustCreateTarget(t, h, ev.ID, rootToken, rootCSRF, custom)
+	if !created.SSHEnabled || created.SSHPort == nil || *created.SSHPort != 2222 || created.SSHUser != "player" {
+		t.Fatalf("custom ssh config = %+v", created)
+	}
+
+	badPort := scriptTargetBody("ssh-conflict")
+	badPort["ssh_enabled"] = true
+	badPort["ssh_port"] = 8080
+	rec := doSessionRequest(t, h, http.MethodPost, targetsPath(ev.ID), badPort, rootToken, rootCSRF)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_target" {
+		t.Fatalf("ssh port conflict status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var fields struct {
+		Fields []target.FieldError `json:"fields"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
+		t.Fatalf("decode fields: %v body = %s", err, rec.Body.String())
+	}
+	if !hasTargetField(fields.Fields, "ssh_port") {
+		t.Fatalf("fields = %+v, want ssh_port", fields.Fields)
+	}
+
+	badUser := scriptTargetBody("ssh-bad-user")
+	badUser["ssh_enabled"] = true
+	badUser["ssh_port"] = 22
+	badUser["ssh_user"] = "bad user"
+	rec = doSessionRequest(t, h, http.MethodPost, targetsPath(ev.ID), badUser, rootToken, rootCSRF)
+	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_target" {
+		t.Fatalf("ssh user status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
+		t.Fatalf("decode fields: %v body = %s", err, rec.Body.String())
+	}
+	if !hasTargetField(fields.Fields, "ssh_user") {
+		t.Fatalf("fields = %+v, want ssh_user", fields.Fields)
+	}
+
+	rec = doSessionRequest(t, h, http.MethodPatch, targetPath(ev.ID, plain.ID), map[string]any{
+		"ssh_enabled": true,
+	}, rootToken, rootCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable ssh status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var updated targetJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode updated target: %v", err)
+	}
+	if !updated.SSHEnabled || updated.SSHPort == nil || *updated.SSHPort != 22 || updated.Name != "plain" {
+		t.Fatalf("enable ssh target = %+v", updated)
+	}
+
+	rec = doSessionRequest(t, h, http.MethodPatch, targetPath(ev.ID, plain.ID), map[string]any{
+		"ssh_enabled": true, "ssh_port": 2022, "ssh_user": "deploy",
+	}, rootToken, rootCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("configure ssh status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode updated target: %v", err)
+	}
+	if updated.SSHUser != "deploy" || updated.SSHPort == nil || *updated.SSHPort != 2022 {
+		t.Fatalf("configured ssh target = %+v", updated)
+	}
+
+	rec = doSessionRequest(t, h, http.MethodPatch, targetPath(ev.ID, plain.ID), map[string]any{
+		"name": "plain-renamed",
+	}, rootToken, rootCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename target status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode updated target: %v", err)
+	}
+	if updated.Name != "plain-renamed" || !updated.SSHEnabled || updated.SSHPort == nil ||
+		*updated.SSHPort != 2022 || updated.SSHUser != "deploy" {
+		t.Fatalf("unrelated patch lost ssh config = %+v", updated)
+	}
+
+	rec = doSessionRequest(t, h, http.MethodPatch, targetPath(ev.ID, plain.ID), map[string]any{
+		"ssh_enabled": false,
+	}, rootToken, rootCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable ssh status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode updated target: %v", err)
+	}
+	if updated.SSHEnabled || updated.SSHPort != nil || updated.SSHUser != "deploy" {
+		t.Fatalf("disabled ssh target = %+v", updated)
+	}
+	row, err = q.GetTarget(context.Background(), plain.ID)
+	if err != nil {
+		t.Fatalf("GetTarget: %v", err)
+	}
+	if row.SshPort.Valid {
+		t.Fatalf("stored ssh_port = %+v, want NULL after disable", row.SshPort)
+	}
+}
+
+func hasTargetField(fields []target.FieldError, name string) bool {
+	for _, f := range fields {
+		if f.Field == name {
+			return true
+		}
+	}
+	return false
 }
 
 func TestTargetAccessControlAndDraftLock(t *testing.T) {

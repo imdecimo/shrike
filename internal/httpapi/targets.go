@@ -40,6 +40,9 @@ type targetResponse struct {
 	DefensePoints *int32            `json:"defense_points"`
 	Enabled       bool              `json:"enabled"`
 	OrderIndex    int32             `json:"order_index"`
+	SSHEnabled    bool              `json:"ssh_enabled"`
+	SSHPort       *int32            `json:"ssh_port"`
+	SSHUser       string            `json:"ssh_user"`
 	CreatedAt     time.Time         `json:"created_at"`
 	UpdatedAt     time.Time         `json:"updated_at"`
 }
@@ -72,6 +75,12 @@ func toTargetResponse(t db.Target) targetResponse {
 		AttackPoints:  t.AttackPoints,
 		Enabled:       t.Enabled,
 		OrderIndex:    t.OrderIndex,
+		SSHEnabled:    t.SshEnabled,
+		SSHUser:       t.SshUser,
+	}
+	if t.SshPort.Valid {
+		v := t.SshPort.Int32
+		resp.SSHPort = &v
 	}
 	if t.FlagFilePath.Valid {
 		resp.FlagFilePath = t.FlagFilePath.String
@@ -172,6 +181,7 @@ func writeInvalidTarget(w http.ResponseWriter, fields []eventFieldError) {
 // targetParams converts validated input into write params shared by create and
 // update.
 func targetParams(eventID int64, in target.Input) (db.CreateTargetParams, error) {
+	in = target.NormalizeSSH(in)
 	env := in.Env
 	if env == nil {
 		env = map[string]string{}
@@ -202,9 +212,14 @@ func targetParams(eventID int64, in target.Input) (db.CreateTargetParams, error)
 		AttackPoints:  int32(in.AttackPoints),
 		Enabled:       in.Enabled,
 		OrderIndex:    int32(in.OrderIndex),
+		SshEnabled:    in.SSHEnabled,
+		SshUser:       in.SSHUser,
 	}
 	if in.DefensePoints != nil {
 		params.DefensePoints = pgtype.Int4{Int32: int32(*in.DefensePoints), Valid: true}
+	}
+	if in.SSHEnabled {
+		params.SshPort = pgtype.Int4{Int32: int32(in.SSHPort), Valid: true}
 	}
 	return params, nil
 }
@@ -227,6 +242,9 @@ type createTargetRequest struct {
 	DefensePoints *int              `json:"defense_points"`
 	Enabled       *bool             `json:"enabled"`
 	OrderIndex    *int              `json:"order_index"`
+	SSHEnabled    *bool             `json:"ssh_enabled"`
+	SSHPort       *int              `json:"ssh_port"`
+	SSHUser       string            `json:"ssh_user"`
 }
 
 func (req createTargetRequest) input() target.Input {
@@ -247,6 +265,7 @@ func (req createTargetRequest) input() target.Input {
 		AttackPoints:  50,
 		DefensePoints: req.DefensePoints,
 		Enabled:       true,
+		SSHUser:       "root",
 	}
 	if req.FlagDelivery != nil {
 		in.FlagDelivery = *req.FlagDelivery
@@ -271,6 +290,15 @@ func (req createTargetRequest) input() target.Input {
 	}
 	if req.OrderIndex != nil {
 		in.OrderIndex = *req.OrderIndex
+	}
+	if req.SSHEnabled != nil {
+		in.SSHEnabled = *req.SSHEnabled
+	}
+	if req.SSHPort != nil {
+		in.SSHPort = *req.SSHPort
+	}
+	if req.SSHUser != "" {
+		in.SSHUser = req.SSHUser
 	}
 	return in
 }
@@ -382,6 +410,9 @@ type updateTargetRequest struct {
 	DefensePoints json.RawMessage    `json:"defense_points"`
 	Enabled       *bool              `json:"enabled"`
 	OrderIndex    *int               `json:"order_index"`
+	SSHEnabled    *bool              `json:"ssh_enabled"`
+	SSHPort       *int               `json:"ssh_port"`
+	SSHUser       *string            `json:"ssh_user"`
 }
 
 func (h *Handlers) updateTarget(w http.ResponseWriter, r *http.Request) {
@@ -491,6 +522,18 @@ func (h *Handlers) updateTarget(w http.ResponseWriter, r *http.Request) {
 		in.OrderIndex = *req.OrderIndex
 		changed = append(changed, "order_index")
 	}
+	if req.SSHEnabled != nil {
+		in.SSHEnabled = *req.SSHEnabled
+		changed = append(changed, "ssh_enabled")
+	}
+	if req.SSHPort != nil {
+		in.SSHPort = *req.SSHPort
+		changed = append(changed, "ssh_port")
+	}
+	if req.SSHUser != nil {
+		in.SSHUser = *req.SSHUser
+		changed = append(changed, "ssh_user")
+	}
 
 	if fields := h.targetFieldErrors(in); len(fields) > 0 {
 		writeInvalidTarget(w, fields)
@@ -536,6 +579,9 @@ func (h *Handlers) updateTarget(w http.ResponseWriter, r *http.Request) {
 		DefensePoints: params.DefensePoints,
 		Enabled:       params.Enabled,
 		OrderIndex:    params.OrderIndex,
+		SshEnabled:    params.SshEnabled,
+		SshPort:       params.SshPort,
+		SshUser:       params.SshUser,
 	}); err != nil {
 		if uniqueConstraint(err) == "targets_event_id_name_key" {
 			writeError(w, http.StatusConflict, "target_name_taken", "靶机名称已存在")

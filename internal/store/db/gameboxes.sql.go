@@ -14,7 +14,7 @@ import (
 const beginGameboxProvision = `-- name: BeginGameboxProvision :one
 UPDATE gameboxes SET status='creating', last_error='', updated_at=now()
 WHERE id=$1 AND status IN ('pending','error')
-RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at
+RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext
 `
 
 func (q *Queries) BeginGameboxProvision(ctx context.Context, id int64) (Gamebox, error) {
@@ -34,6 +34,8 @@ func (q *Queries) BeginGameboxProvision(ctx context.Context, id int64) (Gamebox,
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshHostPort,
+		&i.SshPasswordCiphertext,
 	)
 	return i, err
 }
@@ -41,7 +43,7 @@ func (q *Queries) BeginGameboxProvision(ctx context.Context, id int64) (Gamebox,
 const beginGameboxReset = `-- name: BeginGameboxReset :one
 UPDATE gameboxes SET status='creating', last_error='', updated_at=now()
 WHERE id=$1 AND status IN ('pending','running','stopped','error')
-RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at
+RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext
 `
 
 func (q *Queries) BeginGameboxReset(ctx context.Context, id int64) (Gamebox, error) {
@@ -61,6 +63,8 @@ func (q *Queries) BeginGameboxReset(ctx context.Context, id int64) (Gamebox, err
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshHostPort,
+		&i.SshPasswordCiphertext,
 	)
 	return i, err
 }
@@ -109,7 +113,7 @@ const createGamebox = `-- name: CreateGamebox :one
 INSERT INTO gameboxes (event_id, team_id, target_id, status)
 VALUES ($1, $2, $3, 'pending')
 ON CONFLICT (event_id, team_id, target_id) DO UPDATE SET updated_at = now()
-RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at
+RETURNING id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext
 `
 
 type CreateGameboxParams struct {
@@ -135,12 +139,14 @@ func (q *Queries) CreateGamebox(ctx context.Context, arg CreateGameboxParams) (G
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshHostPort,
+		&i.SshPasswordCiphertext,
 	)
 	return i, err
 }
 
 const getGamebox = `-- name: GetGamebox :one
-SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes WHERE id=$1
+SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext FROM gameboxes WHERE id=$1
 `
 
 func (q *Queries) GetGamebox(ctx context.Context, id int64) (Gamebox, error) {
@@ -160,12 +166,14 @@ func (q *Queries) GetGamebox(ctx context.Context, id int64) (Gamebox, error) {
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshHostPort,
+		&i.SshPasswordCiphertext,
 	)
 	return i, err
 }
 
 const listGameboxesByEvent = `-- name: ListGameboxesByEvent :many
-SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes WHERE event_id=$1 AND status <> 'removed' ORDER BY id
+SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext FROM gameboxes WHERE event_id=$1 AND status <> 'removed' ORDER BY id
 `
 
 func (q *Queries) ListGameboxesByEvent(ctx context.Context, eventID int64) ([]Gamebox, error) {
@@ -191,6 +199,8 @@ func (q *Queries) ListGameboxesByEvent(ctx context.Context, eventID int64) ([]Ga
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SshHostPort,
+			&i.SshPasswordCiphertext,
 		); err != nil {
 			return nil, err
 		}
@@ -203,7 +213,7 @@ func (q *Queries) ListGameboxesByEvent(ctx context.Context, eventID int64) ([]Ga
 }
 
 const listGameboxesWithContainersByEvent = `-- name: ListGameboxesWithContainersByEvent :many
-SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes
+SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext FROM gameboxes
 WHERE event_id=$1 AND container_id IS NOT NULL AND status <> 'removed'
 ORDER BY id
 `
@@ -231,6 +241,8 @@ func (q *Queries) ListGameboxesWithContainersByEvent(ctx context.Context, eventI
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SshHostPort,
+			&i.SshPasswordCiphertext,
 		); err != nil {
 			return nil, err
 		}
@@ -243,7 +255,7 @@ func (q *Queries) ListGameboxesWithContainersByEvent(ctx context.Context, eventI
 }
 
 const listGameboxesWithFlagByTeam = `-- name: ListGameboxesWithFlagByTeam :many
-SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status, g.current_flag_ciphertext, g.current_flag_hash, g.current_flag_round, g.last_error, g.created_at, g.updated_at, tg.name AS target_name, tg.internal_port, t.name AS team_name
+SELECT g.id, g.event_id, g.team_id, g.target_id, g.container_id, g.host_port, g.status, g.current_flag_ciphertext, g.current_flag_hash, g.current_flag_round, g.last_error, g.created_at, g.updated_at, g.ssh_host_port, g.ssh_password_ciphertext, tg.name AS target_name, tg.internal_port, t.name AS team_name
 FROM gameboxes g
 JOIN targets tg ON tg.id=g.target_id
 JOIN teams t ON t.id=g.team_id
@@ -270,6 +282,8 @@ type ListGameboxesWithFlagByTeamRow struct {
 	LastError             string             `json:"last_error"`
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	SshHostPort           pgtype.Int4        `json:"ssh_host_port"`
+	SshPasswordCiphertext []byte             `json:"ssh_password_ciphertext"`
 	TargetName            string             `json:"target_name"`
 	InternalPort          int32              `json:"internal_port"`
 	TeamName              string             `json:"team_name"`
@@ -298,6 +312,8 @@ func (q *Queries) ListGameboxesWithFlagByTeam(ctx context.Context, arg ListGameb
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SshHostPort,
+			&i.SshPasswordCiphertext,
 			&i.TargetName,
 			&i.InternalPort,
 			&i.TeamName,
