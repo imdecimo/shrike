@@ -88,9 +88,22 @@ func (f *Fake) Create(_ context.Context, spec Spec) (Handle, error) {
 	if hostPort == 0 {
 		hostPort = int32(40000 + f.next)
 	}
-	f.boxes[id] = State{ContainerID: id, Running: true, Status: "running", HostPort: hostPort}
+	sshHostPort := int32(0)
+	if spec.SSHInternalPort > 0 {
+		sshHostPort = spec.SSHHostPort
+		if sshHostPort == 0 {
+			sshHostPort = int32(45000 + f.next)
+		}
+	}
+	f.boxes[id] = State{
+		ContainerID: id, Running: true, Status: "running",
+		HostPort: hostPort, SSHHostPort: sshHostPort,
+	}
 	f.specs[id] = spec
-	return Handle{ContainerID: id, InternalPort: spec.InternalPort, HostPort: hostPort}, nil
+	return Handle{
+		ContainerID: id, InternalPort: spec.InternalPort, HostPort: hostPort,
+		SSHInternalPort: spec.SSHInternalPort, SSHHostPort: sshHostPort,
+	}, nil
 }
 
 func (f *Fake) Reset(ctx context.Context, handle Handle, spec Spec) (Handle, error) {
@@ -176,14 +189,36 @@ func (f *Fake) File(containerID, path string) []byte {
 	return append([]byte(nil), f.files[containerID][path]...)
 }
 
+// SpecFor returns the spec the fake captured for a container. Tests use it to
+// inspect what would have been handed to Docker.
+func (f *Fake) SpecFor(containerID string) (Spec, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	spec, ok := f.specs[containerID]
+	return spec, ok
+}
+
 func (f *Fake) SetHostPort(containerID string, port int32) error {
+	return f.SetPorts(containerID, port, 0)
+}
+
+func (f *Fake) SetSSHHostPort(containerID string, port int32) error {
+	return f.SetPorts(containerID, 0, port)
+}
+
+func (f *Fake) SetPorts(containerID string, hostPort, sshHostPort int32) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st, ok := f.boxes[containerID]
 	if !ok {
 		return ErrNotFound
 	}
-	st.HostPort = port
+	if hostPort > 0 {
+		st.HostPort = hostPort
+	}
+	if sshHostPort > 0 {
+		st.SSHHostPort = sshHostPort
+	}
 	f.boxes[containerID] = st
 	return nil
 }

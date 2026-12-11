@@ -44,14 +44,14 @@ func m2SeedGamebox(t *testing.T, pool *pgxpool.Pool, eventID, targetID int64, te
 	return gameboxID
 }
 
-func testAllocate(pool *pgxpool.Pool, p PortPool, eventID, gameboxID int64) (int32, error) {
+func testAllocate(pool *pgxpool.Pool, p PortPool, eventID, gameboxID int64, kind string) (int32, error) {
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	port, err := p.Allocate(ctx, tx, eventID, gameboxID)
+	port, err := p.Allocate(ctx, tx, eventID, gameboxID, kind)
 	if err != nil {
 		return 0, err
 	}
@@ -72,7 +72,7 @@ func TestPortPoolAllocatesSequentiallyAndReusesReleasedPort(t *testing.T) {
 		m2SeedGamebox(t, pool, eventID, targetID, "d"),
 	}
 	for i, want := range []int32{19280, 19281, 19282} {
-		got, err := testAllocate(pool, p, eventID, ids[i])
+		got, err := testAllocate(pool, p, eventID, ids[i], "service")
 		if err != nil {
 			t.Fatalf("allocate %d: %v", i, err)
 		}
@@ -80,7 +80,7 @@ func TestPortPoolAllocatesSequentiallyAndReusesReleasedPort(t *testing.T) {
 			t.Fatalf("port %d = %d, want %d", i, got, want)
 		}
 	}
-	if _, err := testAllocate(pool, p, eventID, ids[3]); !errors.Is(err, ErrPortsExhausted) {
+	if _, err := testAllocate(pool, p, eventID, ids[3], "service"); !errors.Is(err, ErrPortsExhausted) {
 		t.Fatalf("exhausted allocation error = %v, want ErrPortsExhausted", err)
 	}
 
@@ -95,7 +95,7 @@ func TestPortPoolAllocatesSequentiallyAndReusesReleasedPort(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit release: %v", err)
 	}
-	got, err := testAllocate(pool, p, eventID, ids[3])
+	got, err := testAllocate(pool, p, eventID, ids[3], "service")
 	if err != nil {
 		t.Fatalf("reallocate: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestPortPoolConcurrentAllocationsAreUnique(t *testing.T) {
 		wg.Add(1)
 		go func(id int64) {
 			defer wg.Done()
-			port, err := testAllocate(pool, p, eventID, id)
+			port, err := testAllocate(pool, p, eventID, id, "service")
 			if err != nil {
 				errs <- err
 				return
@@ -165,8 +165,11 @@ func TestPortPoolRejectsInvalidGamebox(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := (PortPool{Start: 19320, End: 19321}).Allocate(ctx, tx, eventID, 0); err == nil {
+	if _, err := (PortPool{Start: 19320, End: 19321}).Allocate(ctx, tx, eventID, 0, "service"); err == nil {
 		t.Fatalf("allocation without gamebox id should fail")
+	}
+	if _, err := (PortPool{Start: 19320, End: 19321}).Allocate(ctx, tx, eventID, 1, "bogus"); err == nil {
+		t.Fatalf("allocation with unknown kind should fail")
 	}
 }
 

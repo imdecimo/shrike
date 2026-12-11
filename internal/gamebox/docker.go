@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	dockertypes "github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
@@ -103,29 +104,24 @@ func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
 	if err := ValidateNetworkName(spec.NetworkName); err != nil {
 		return Handle{}, err
 	}
-	port := nat.Port(fmt.Sprintf("%d/tcp", spec.InternalPort))
-	hostPort := ""
-	if spec.HostPort > 0 {
-		hostPort = strconv.Itoa(int(spec.HostPort))
-	}
+	ports, exposed := publishedPorts(spec)
 	pids := spec.PIDsLimit
 	cfg := &container.Config{
 		Image:        spec.Image,
 		Env:          envSlice(spec.Env),
 		Labels:       spec.Labels(),
-		ExposedPorts: nat.PortSet{port: struct{}{}},
+		ExposedPorts: exposed,
 	}
 	if len(spec.Command) > 0 {
 		cfg.Cmd = spec.Command
 	}
 	hostCfg := &container.HostConfig{
-		PortBindings: nat.PortMap{
-			port: []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: hostPort}},
-		},
+		PortBindings:  ports,
 		NetworkMode:   container.NetworkMode(spec.NetworkName),
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		CapDrop:       []string{"ALL"},
+		CapAdd:        capabilitiesFor(spec),
 		Resources: container.Resources{
 			NanoCPUs:  int64(math.Round(spec.CPULimit * 1e9)),
 			Memory:    spec.MemoryMB << 20,
@@ -155,15 +151,60 @@ func (d *DockerRuntime) Create(ctx context.Context, spec Spec) (Handle, error) {
 		_ = d.cli.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true, RemoveVolumes: true})
 		return Handle{}, err
 	}
-	handle := Handle{ContainerID: resp.ID, InternalPort: spec.InternalPort, HostPort: spec.HostPort}
-	if spec.HostPort == 0 {
+	handle := Handle{
+		ContainerID: resp.ID, InternalPort: spec.InternalPort, HostPort: spec.HostPort,
+		SSHInternalPort: spec.SSHInternalPort, SSHHostPort: spec.SSHHostPort,
+	}
+	if handle.HostPort == 0 || (spec.SSHInternalPort > 0 && handle.SSHHostPort == 0) {
 		st, err := d.Inspect(ctx, handle)
 		if err != nil {
 			return handle, err
 		}
-		handle.HostPort = st.HostPort
+		if handle.HostPort == 0 {
+			handle.HostPort = st.HostPort
+		}
+		if spec.SSHInternalPort > 0 && handle.SSHHostPort == 0 {
+			handle.SSHHostPort = st.SSHHostPort
+		}
 	}
 	return handle, nil
+}
+
+// sshCapabilities is the minimum set sshd needs to chroot and change uid/gid
+// after ALL capabilities are dropped. Non-SSH containers must stay empty.
+var sshCapabilities = []string{
+	"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID",
+	"SYS_CHROOT", "KILL", "NET_BIND_SERVICE",
+}
+
+func capabilitiesFor(spec Spec) []string {
+	if spec.SSHInternalPort <= 0 {
+		return nil
+	}
+	return append([]string(nil), sshCapabilities...)
+}
+
+// publishedPorts maps the service port and, when enabled, the SSH port. A
+// zero host port asks Docker to assign one.
+func publishedPorts(spec Spec) (nat.PortMap, nat.PortSet) {
+	service := nat.Port(fmt.Sprintf("%d/tcp", spec.InternalPort))
+	ports := nat.PortMap{
+		service: []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: hostPortString(spec.HostPort)}},
+	}
+	exposed := nat.PortSet{service: struct{}{}}
+	if spec.SSHInternalPort > 0 {
+		ssh := nat.Port(fmt.Sprintf("%d/tcp", spec.SSHInternalPort))
+		ports[ssh] = []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: hostPortString(spec.SSHHostPort)}}
+		exposed[ssh] = struct{}{}
+	}
+	return ports, exposed
+}
+
+func hostPortString(port int32) string {
+	if port <= 0 {
+		return ""
+	}
+	return strconv.Itoa(int(port))
 }
 
 func (d *DockerRuntime) Reset(ctx context.Context, handle Handle, spec Spec) (Handle, error) {
@@ -206,15 +247,29 @@ func (d *DockerRuntime) Inspect(ctx context.Context, handle Handle) (State, erro
 		st.Status = info.State.Status
 		st.ExitCode = info.State.ExitCode
 	}
-	if handle.InternalPort > 0 && info.NetworkSettings != nil {
-		port := nat.Port(fmt.Sprintf("%d/tcp", handle.InternalPort))
-		if bindings := info.NetworkSettings.Ports[port]; len(bindings) > 0 {
-			if p, err := strconv.Atoi(bindings[0].HostPort); err == nil {
-				st.HostPort = int32(p)
-			}
-		}
+	if info.NetworkSettings != nil {
+		st.HostPort = publishedHostPort(info, handle.InternalPort)
+		st.SSHHostPort = publishedHostPort(info, handle.SSHInternalPort)
 	}
 	return st, nil
+}
+
+// publishedHostPort resolves the first host binding for an internal port. Zero
+// means the port is not published or unknown.
+func publishedHostPort(info dockertypes.ContainerJSON, internalPort int32) int32 {
+	if internalPort <= 0 {
+		return 0
+	}
+	port := nat.Port(fmt.Sprintf("%d/tcp", internalPort))
+	bindings := info.NetworkSettings.Ports[port]
+	if len(bindings) == 0 {
+		return 0
+	}
+	p, err := strconv.Atoi(bindings[0].HostPort)
+	if err != nil {
+		return 0
+	}
+	return int32(p)
 }
 
 func (d *DockerRuntime) WriteFile(ctx context.Context, handle Handle, target string, content []byte) error {

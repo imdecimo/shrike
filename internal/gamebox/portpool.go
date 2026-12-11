@@ -25,9 +25,17 @@ type PortPool struct {
 	MaxAttempts int
 }
 
-func (p PortPool) Allocate(ctx context.Context, tx pgx.Tx, eventID, gameboxID int64) (int32, error) {
+// validPortKind reports whether kind names one of the two published ports.
+func validPortKind(kind string) bool {
+	return kind == "service" || kind == "ssh"
+}
+
+func (p PortPool) Allocate(ctx context.Context, tx pgx.Tx, eventID, gameboxID int64, kind string) (int32, error) {
 	if gameboxID <= 0 {
 		return 0, errors.New("gamebox: 端口分配需要有效实例 ID")
+	}
+	if !validPortKind(kind) {
+		return 0, fmt.Errorf("gamebox: 未知端口类型 %q", kind)
 	}
 	start, end := p.Start, p.End
 	if start == 0 {
@@ -46,6 +54,7 @@ func (p PortPool) Allocate(ctx context.Context, tx pgx.Tx, eventID, gameboxID in
 		port, err := q.AllocatePort(ctx, db.AllocatePortParams{
 			EventID:   eventID,
 			GameboxID: pgtype.Int8{Int64: gameboxID, Valid: true},
+			Kind:      kind,
 			StartPort: start,
 			EndPort:   end,
 		})

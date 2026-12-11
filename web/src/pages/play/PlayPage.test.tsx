@@ -70,7 +70,10 @@ describe('PlayPage', () => {
     } as never)
     vi.mocked(playerApi.gameboxes).mockResolvedValue({
       gameboxes: [
-        { id: 9, target_name: 'shop', host_port: 31001, status: 'running', flag: 'flag{own}' },
+        {
+          id: 9, target_name: 'shop', host_port: 31001, status: 'running', flag: 'flag{own}',
+          ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 's3cret-pass' },
+        },
       ],
     })
     vi.mocked(playerApi.submissions).mockResolvedValue({ submissions: [] })
@@ -83,10 +86,38 @@ describe('PlayPage', () => {
     expect(await screen.findByText('shop')).toBeInTheDocument()
     expect(screen.getByText(/赛事 进行中/)).toBeInTheDocument()
     expect(screen.getByText('flag{own}')).toBeInTheDocument()
+    expect(screen.getByText('SSH root@10.0.0.5 -p 2222')).toBeInTheDocument()
+    expect(screen.getByText('密码 s3cret-pass')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('提交 Flag'), { target: { value: 'flag{captured}' } })
     fireEvent.click(screen.getByRole('button', { name: '提交' }))
     await waitFor(() => expect(playerApi.submit).toHaveBeenCalledWith('flag{captured}'))
     expect(await screen.findByText(/得分 \+50/)).toBeInTheDocument()
+  })
+
+  it('copies the SSH command and password from the player card', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderPage()
+    await screen.findByText('SSH root@10.0.0.5 -p 2222')
+
+    fireEvent.click(screen.getByRole('button', { name: '复制 SSH 命令' }))
+    fireEvent.click(screen.getByRole('button', { name: '复制 SSH 密码' }))
+
+    expect(writeText).toHaveBeenCalledWith('ssh root@10.0.0.5 -p 2222')
+    expect(writeText).toHaveBeenCalledWith('s3cret-pass')
+  })
+
+  it('does not render an SSH block when the box has no credentials', async () => {
+    vi.mocked(playerApi.gameboxes).mockResolvedValue({
+      gameboxes: [{ id: 9, target_name: 'shop', host_port: 31001, status: 'running' }],
+    })
+    renderPage()
+    expect(await screen.findByText('shop')).toBeInTheDocument()
+    expect(screen.queryByText(/^SSH /)).toBeNull()
+    expect(screen.queryByText(/^密码 /)).toBeNull()
   })
 
   it('shows the backend message when rate limited', async () => {

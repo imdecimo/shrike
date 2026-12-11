@@ -191,6 +191,43 @@ func numeric(t *testing.T, value int64, exp int32) pgtype.Numeric {
 	return pgtype.Numeric{Int: big.NewInt(value), Exp: exp, Valid: true}
 }
 
+func TestValidateSSH(t *testing.T) {
+	dir := t.TempDir()
+	writeScript(t, dir, "check.sh", 0o755)
+
+	base := validScriptInput()
+	base.SSHUser = "root"
+	base.SSHEnabled = true
+	base.SSHPort = 0
+	if errs := Validate(base, dir); len(errs) != 0 {
+		t.Fatalf("enabled without port should default to 22: %+v", errs)
+	}
+	base.SSHPort = base.InternalPort
+	if errs := Validate(base, dir); !findFieldError(errs, "ssh_port") {
+		t.Fatalf("ssh port equal internal port must fail: %+v", errs)
+	}
+	base.SSHPort = 22
+	base.SSHUser = "bad user"
+	if errs := Validate(base, dir); !findFieldError(errs, "ssh_user") {
+		t.Fatalf("invalid ssh user must fail: %+v", errs)
+	}
+	base.SSHUser = "root"
+	base.SSHEnabled = false
+	base.SSHPort = 22
+	if errs := Validate(base, dir); len(errs) != 0 {
+		t.Fatalf("disabled ssh should ignore port: %+v", errs)
+	}
+
+	if got := NormalizeSSH(base); got.SSHPort != 0 {
+		t.Fatalf("disabled ssh normalizes port = %d, want 0", got.SSHPort)
+	}
+	base.SSHEnabled = true
+	base.SSHPort = 0
+	if got := NormalizeSSH(base); got.SSHPort != 22 {
+		t.Fatalf("enabled ssh normalizes port = %d, want 22", got.SSHPort)
+	}
+}
+
 func TestValidateDBMapsRowFields(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "check.sh", 0o755)

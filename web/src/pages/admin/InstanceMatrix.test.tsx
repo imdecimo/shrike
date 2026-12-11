@@ -84,4 +84,62 @@ describe('InstanceMatrix', () => {
     )
     expect(screen.queryByRole('button', { name: '重置 Blue shop' })).not.toBeInTheDocument()
   })
+
+  it('shows each box SSH command and password, and a dash for teams without credentials', () => {
+    render(
+      <InstanceMatrix
+        boxes={[
+          box({ id: 9, ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 's3cret' } }),
+          box({ id: 10, team_id: 2, team_name: 'Red' }),
+        ]}
+        checks={{}}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    expect(screen.getByText('shop root@10.0.0.5:2222')).toBeInTheDocument()
+    expect(screen.getByText('密码 s3cret')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  it('copies each SSH command and password', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    render(
+      <InstanceMatrix
+        boxes={[box({ id: 9, ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 's3cret' } })]}
+        checks={{}}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '复制 shop SSH 命令' }))
+    fireEvent.click(screen.getByRole('button', { name: '复制 shop SSH 密码' }))
+    expect(writeText).toHaveBeenCalledWith('ssh root@10.0.0.5 -p 2222')
+    expect(writeText).toHaveBeenCalledWith('s3cret')
+  })
+
+  it('labels SSH entries with their target when a team runs several boxes', () => {
+    render(
+      <InstanceMatrix
+        boxes={[
+          box({ id: 9, ssh: { host: '10.0.0.5', port: 2222, username: 'root', password: 'one' } }),
+          box({ id: 10, target_id: 11, target_name: 'blog', ssh: { host: '10.0.0.5', port: 2223, username: 'admin', password: 'two' } }),
+        ]}
+        checks={{}}
+        canReset={false}
+        pendingId={null}
+        onReset={() => {}}
+      />,
+    )
+    expect(screen.getByText('shop root@10.0.0.5:2222')).toBeInTheDocument()
+    expect(screen.getByText('blog admin@10.0.0.5:2223')).toBeInTheDocument()
+    expect(screen.getByText('密码 one')).toBeInTheDocument()
+    expect(screen.getByText('密码 two')).toBeInTheDocument()
+  })
 })

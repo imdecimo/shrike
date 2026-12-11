@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { CopyButton } from '@/components/CopyButton'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -251,6 +252,21 @@ export function PlayPage() {
                 <p className="mt-1 text-xs text-slate-400">
                   {box.host_port ? `端口 ${box.host_port}` : '等待分配端口'}
                 </p>
+                {box.ssh ? (
+                  <div className="mt-2 space-y-1 rounded bg-white/5 px-2 py-2 font-mono text-xs text-slate-300">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="break-all">SSH {box.ssh.username}@{box.ssh.host} -p {box.ssh.port}</p>
+                      <CopyButton
+                        text={`ssh ${box.ssh.username}@${box.ssh.host} -p ${box.ssh.port}`}
+                        label="复制 SSH 命令"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="break-all">密码 {box.ssh.password}</p>
+                      <CopyButton text={box.ssh.password} label="复制 SSH 密码" />
+                    </div>
+                  </div>
+                ) : null}
                 {box.flag ? (
                   <p className="mt-2 break-all rounded bg-white/5 px-2 py-1 font-mono text-xs text-cyan-200">
                     {box.flag}

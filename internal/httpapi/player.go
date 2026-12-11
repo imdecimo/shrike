@@ -118,12 +118,20 @@ func (h *Handlers) currentEvent(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type mySSH struct {
+	Host     string `json:"host"`
+	Port     int32  `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 type myGamebox struct {
 	ID         int64  `json:"id"`
 	TargetName string `json:"target_name"`
 	HostPort   *int32 `json:"host_port,omitempty"`
 	Status     string `json:"status"`
 	Flag       string `json:"flag,omitempty"`
+	SSH        *mySSH `json:"ssh,omitempty"`
 }
 
 func (h *Handlers) myGameboxes(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +163,21 @@ func (h *Handlers) myGameboxes(w http.ResponseWriter, r *http.Request) {
 		if row.HostPort.Valid {
 			port := row.HostPort.Int32
 			item.HostPort = &port
+		}
+		// Credentials are only meaningful once the container is running and
+		// both the stored ciphertext and the published port exist.
+		if h.gameboxes != nil && h.cfg.PublicHost != "" && row.Status == "running" && row.SshEnabled &&
+			row.SshHostPort.Valid && len(row.SshPasswordCiphertext) > 0 {
+			cred, err := h.gameboxes.SSHCredential(r.Context(), row.ID)
+			switch {
+			case err == nil:
+				item.SSH = &mySSH{
+					Host: h.cfg.PublicHost, Port: cred.Port,
+					Username: cred.Username, Password: cred.Password,
+				}
+			case !errors.Is(err, gamebox.ErrSSHUnavailable):
+				h.log.Warn("decrypt ssh credential failed", "gamebox_id", row.ID, "error", err)
+			}
 		}
 		// Plaintext only for this team's own boxes in the current round, and
 		// only when the event rules allow showing it.

@@ -207,7 +207,9 @@ export function EventOpsPage() {
   const matrixBoxes: GameboxView[] = [
     ...httpBoxes.map((box) => {
       const live = state.gameboxes[box.id]
-      return live ? { ...box, status: live.status } : box
+      return live
+        ? { ...box, status: live.status, ssh: live.status === 'running' ? box.ssh : undefined }
+        : box
     }),
     ...Object.values(state.gameboxes)
       .filter((live) => !httpBoxes.some((box) => box.id === live.id))

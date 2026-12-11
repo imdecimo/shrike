@@ -40,7 +40,7 @@ func (q *Queries) CountValidSubmissionsByEvent(ctx context.Context, eventID int6
 }
 
 const getGameboxByFlagHash = `-- name: GetGameboxByFlagHash :one
-SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at FROM gameboxes
+SELECT id, event_id, team_id, target_id, container_id, host_port, status, current_flag_ciphertext, current_flag_hash, current_flag_round, last_error, created_at, updated_at, ssh_host_port, ssh_password_ciphertext FROM gameboxes
 WHERE event_id=$1 AND current_flag_hash=$2 AND current_flag_round=$3
   AND status <> 'removed'
 `
@@ -68,6 +68,8 @@ func (q *Queries) GetGameboxByFlagHash(ctx context.Context, arg GetGameboxByFlag
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshHostPort,
+		&i.SshPasswordCiphertext,
 	)
 	return i, err
 }

@@ -38,7 +38,10 @@ RETURNING *;
 -- name: SetGameboxRunning :exec
 UPDATE gameboxes
 SET status='running', container_id=sqlc.arg(container_id)::text,
-    host_port=sqlc.arg(host_port)::int, last_error='', updated_at=now()
+    host_port=sqlc.arg(host_port)::int,
+    ssh_host_port=sqlc.arg(ssh_host_port),
+    ssh_password_ciphertext=sqlc.arg(ssh_password_ciphertext),
+    last_error='', updated_at=now()
 WHERE id=$1;
 
 -- name: SetGameboxError :exec
@@ -66,7 +69,8 @@ SET current_flag_ciphertext=$2, current_flag_hash=$3, current_flag_round=$4, upd
 WHERE id=$1;
 
 -- name: ListGameboxesWithFlagByTeam :many
-SELECT g.*, tg.name AS target_name, tg.internal_port, t.name AS team_name
+SELECT g.*, tg.name AS target_name, tg.internal_port, tg.ssh_enabled, tg.ssh_user,
+       t.name AS team_name
 FROM gameboxes g
 JOIN targets tg ON tg.id=g.target_id
 JOIN teams t ON t.id=g.team_id

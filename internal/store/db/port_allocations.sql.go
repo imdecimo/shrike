@@ -12,9 +12,9 @@ import (
 )
 
 const allocatePort = `-- name: AllocatePort :one
-INSERT INTO port_allocations (port, event_id, gamebox_id)
-SELECT p, $1, $2
-FROM generate_series($3::int, $4::int) AS p
+INSERT INTO port_allocations (port, event_id, gamebox_id, kind)
+SELECT p, $1, $2, $3
+FROM generate_series($4::int, $5::int) AS p
 WHERE NOT EXISTS (SELECT 1 FROM port_allocations pa WHERE pa.port = p)
 ORDER BY p
 LIMIT 1
@@ -25,6 +25,7 @@ RETURNING port
 type AllocatePortParams struct {
 	EventID   int64       `json:"event_id"`
 	GameboxID pgtype.Int8 `json:"gamebox_id"`
+	Kind      string      `json:"kind"`
 	StartPort int32       `json:"start_port"`
 	EndPort   int32       `json:"end_port"`
 }
@@ -33,6 +34,7 @@ func (q *Queries) AllocatePort(ctx context.Context, arg AllocatePortParams) (int
 	row := q.db.QueryRow(ctx, allocatePort,
 		arg.EventID,
 		arg.GameboxID,
+		arg.Kind,
 		arg.StartPort,
 		arg.EndPort,
 	)
@@ -61,8 +63,23 @@ func (q *Queries) DeletePortAllocationsForGamebox(ctx context.Context, gameboxID
 	return err
 }
 
+const deletePortAllocationsForGameboxKind = `-- name: DeletePortAllocationsForGameboxKind :exec
+DELETE FROM port_allocations
+WHERE gamebox_id = $1::bigint AND kind = $2
+`
+
+type DeletePortAllocationsForGameboxKindParams struct {
+	GameboxID int64  `json:"gamebox_id"`
+	Kind      string `json:"kind"`
+}
+
+func (q *Queries) DeletePortAllocationsForGameboxKind(ctx context.Context, arg DeletePortAllocationsForGameboxKindParams) error {
+	_, err := q.db.Exec(ctx, deletePortAllocationsForGameboxKind, arg.GameboxID, arg.Kind)
+	return err
+}
+
 const getPortAllocationForGamebox = `-- name: GetPortAllocationForGamebox :many
-SELECT port, event_id, gamebox_id, created_at FROM port_allocations WHERE gamebox_id = $1::bigint
+SELECT port, event_id, gamebox_id, created_at, kind FROM port_allocations WHERE gamebox_id = $1::bigint
 `
 
 func (q *Queries) GetPortAllocationForGamebox(ctx context.Context, gameboxID int64) ([]PortAllocation, error) {
@@ -79,6 +96,7 @@ func (q *Queries) GetPortAllocationForGamebox(ctx context.Context, gameboxID int
 			&i.EventID,
 			&i.GameboxID,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

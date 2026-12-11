@@ -13,8 +13,9 @@ import (
 
 const createTarget = `-- name: CreateTarget :one
 INSERT INTO targets (event_id,name,description,image,internal_port,env,flag_delivery,flag_file_path,
-  checker_type,checker_path,checker_config,cpu_limit,memory_mb,pids_limit,attack_points,defense_points,enabled,order_index)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at
+  checker_type,checker_path,checker_config,cpu_limit,memory_mb,pids_limit,attack_points,defense_points,enabled,order_index,
+  ssh_enabled,ssh_port,ssh_user)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at, ssh_enabled, ssh_port, ssh_user
 `
 
 type CreateTargetParams struct {
@@ -36,6 +37,9 @@ type CreateTargetParams struct {
 	DefensePoints pgtype.Int4    `json:"defense_points"`
 	Enabled       bool           `json:"enabled"`
 	OrderIndex    int32          `json:"order_index"`
+	SshEnabled    bool           `json:"ssh_enabled"`
+	SshPort       pgtype.Int4    `json:"ssh_port"`
+	SshUser       string         `json:"ssh_user"`
 }
 
 func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Target, error) {
@@ -58,6 +62,9 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Tar
 		arg.DefensePoints,
 		arg.Enabled,
 		arg.OrderIndex,
+		arg.SshEnabled,
+		arg.SshPort,
+		arg.SshUser,
 	)
 	var i Target
 	err := row.Scan(
@@ -82,6 +89,9 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Tar
 		&i.OrderIndex,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshEnabled,
+		&i.SshPort,
+		&i.SshUser,
 	)
 	return i, err
 }
@@ -96,7 +106,7 @@ func (q *Queries) DeleteTarget(ctx context.Context, id int64) error {
 }
 
 const getTarget = `-- name: GetTarget :one
-SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at FROM targets WHERE id=$1
+SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at, ssh_enabled, ssh_port, ssh_user FROM targets WHERE id=$1
 `
 
 func (q *Queries) GetTarget(ctx context.Context, id int64) (Target, error) {
@@ -124,12 +134,15 @@ func (q *Queries) GetTarget(ctx context.Context, id int64) (Target, error) {
 		&i.OrderIndex,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SshEnabled,
+		&i.SshPort,
+		&i.SshUser,
 	)
 	return i, err
 }
 
 const listEnabledTargetsByEvent = `-- name: ListEnabledTargetsByEvent :many
-SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at FROM targets WHERE event_id=$1 AND enabled=true ORDER BY order_index, id
+SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at, ssh_enabled, ssh_port, ssh_user FROM targets WHERE event_id=$1 AND enabled=true ORDER BY order_index, id
 `
 
 func (q *Queries) ListEnabledTargetsByEvent(ctx context.Context, eventID int64) ([]Target, error) {
@@ -163,6 +176,9 @@ func (q *Queries) ListEnabledTargetsByEvent(ctx context.Context, eventID int64) 
 			&i.OrderIndex,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SshEnabled,
+			&i.SshPort,
+			&i.SshUser,
 		); err != nil {
 			return nil, err
 		}
@@ -175,7 +191,7 @@ func (q *Queries) ListEnabledTargetsByEvent(ctx context.Context, eventID int64) 
 }
 
 const listTargetsByEvent = `-- name: ListTargetsByEvent :many
-SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at FROM targets WHERE event_id=$1 ORDER BY order_index, id
+SELECT id, event_id, name, description, image, internal_port, env, flag_delivery, flag_file_path, checker_type, checker_path, checker_config, cpu_limit, memory_mb, pids_limit, attack_points, defense_points, enabled, order_index, created_at, updated_at, ssh_enabled, ssh_port, ssh_user FROM targets WHERE event_id=$1 ORDER BY order_index, id
 `
 
 func (q *Queries) ListTargetsByEvent(ctx context.Context, eventID int64) ([]Target, error) {
@@ -209,6 +225,9 @@ func (q *Queries) ListTargetsByEvent(ctx context.Context, eventID int64) ([]Targ
 			&i.OrderIndex,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SshEnabled,
+			&i.SshPort,
+			&i.SshUser,
 		); err != nil {
 			return nil, err
 		}
@@ -225,7 +244,7 @@ UPDATE targets
 SET name=$2, description=$3, image=$4, internal_port=$5, env=$6, flag_delivery=$7,
     flag_file_path=$8, checker_type=$9, checker_path=$10, checker_config=$11,
     cpu_limit=$12, memory_mb=$13, pids_limit=$14, attack_points=$15, defense_points=$16,
-    enabled=$17, order_index=$18, updated_at=now()
+    enabled=$17, order_index=$18, ssh_enabled=$19, ssh_port=$20, ssh_user=$21, updated_at=now()
 WHERE id=$1
 `
 
@@ -248,6 +267,9 @@ type UpdateTargetParams struct {
 	DefensePoints pgtype.Int4    `json:"defense_points"`
 	Enabled       bool           `json:"enabled"`
 	OrderIndex    int32          `json:"order_index"`
+	SshEnabled    bool           `json:"ssh_enabled"`
+	SshPort       pgtype.Int4    `json:"ssh_port"`
+	SshUser       string         `json:"ssh_user"`
 }
 
 func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) error {
@@ -270,6 +292,9 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) erro
 		arg.DefensePoints,
 		arg.Enabled,
 		arg.OrderIndex,
+		arg.SshEnabled,
+		arg.SshPort,
+		arg.SshUser,
 	)
 	return err
 }

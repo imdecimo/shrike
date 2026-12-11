@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -203,20 +204,27 @@ func TestM2AllocatePort(t *testing.T) {
 		t.Fatalf("CreateGamebox: %v", err)
 	}
 
-	allocate := func(start, end int32) (int32, error) {
+	allocate := func(start, end int32, kind string) (int32, error) {
 		return q.AllocatePort(ctx, db.AllocatePortParams{
 			EventID:   eventID,
 			GameboxID: pgtype.Int8{Int64: gb.ID, Valid: true},
+			Kind:      kind,
 			StartPort: start,
 			EndPort:   end,
 		})
 	}
 
-	p1, err := allocate(46000, 46010)
+	p1, err := allocate(46000, 46010, "service")
 	if err != nil {
 		t.Fatalf("AllocatePort #1: %v", err)
 	}
-	p2, err := allocate(46000, 46010)
+	// One allocation per (gamebox, kind); free the service slot by marking the
+	// first port as the SSH port before allocating the second.
+	if _, err := pool.Exec(ctx,
+		`UPDATE port_allocations SET kind='ssh' WHERE port=$1`, p1); err != nil {
+		t.Fatalf("mark ssh allocation: %v", err)
+	}
+	p2, err := allocate(46000, 46010, "service")
 	if err != nil {
 		t.Fatalf("AllocatePort #2: %v", err)
 	}
@@ -228,8 +236,14 @@ func TestM2AllocatePort(t *testing.T) {
 	if err != nil || len(allocs) != 2 {
 		t.Fatalf("GetPortAllocationForGamebox = %d rows, %v; want 2", len(allocs), err)
 	}
+	// The query has no ORDER BY; sort so the assertions do not depend on the
+	// physical row order.
+	sort.Slice(allocs, func(i, j int) bool { return allocs[i].Port < allocs[j].Port })
 	if allocs[0].Port != 46000 || allocs[1].Port != 46001 || allocs[0].EventID != eventID {
 		t.Fatalf("allocations = %+v, want 46000/46001 for event %d", allocs, eventID)
+	}
+	if allocs[0].Kind != "ssh" || allocs[1].Kind != "service" {
+		t.Fatalf("allocation kinds = %q/%q, want ssh/service", allocs[0].Kind, allocs[1].Kind)
 	}
 	total, err := q.CountPortAllocationsByEvent(ctx, eventID)
 	if err != nil || total != 2 {
@@ -248,11 +262,11 @@ func TestM2AllocatePort(t *testing.T) {
 		t.Fatalf("CountPortAllocationsByEvent after delete = %d, %v; want 0", total, err)
 	}
 
-	reused, err := allocate(46000, 46010)
+	reused, err := allocate(46000, 46010, "service")
 	if err != nil || reused != 46000 {
 		t.Fatalf("AllocatePort after delete = %d, %v; want 46000", reused, err)
 	}
-	if _, err := allocate(46000, 46000); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := allocate(46000, 46000, "service"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("AllocatePort on exhausted range = %v, want pgx.ErrNoRows", err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/decimo/shrike/internal/anticheat"
 	"github.com/decimo/shrike/internal/config"
+	"github.com/decimo/shrike/internal/credential"
 	"github.com/decimo/shrike/internal/doctor"
 	"github.com/decimo/shrike/internal/flag"
 	"github.com/decimo/shrike/internal/gamebox"
@@ -113,6 +114,11 @@ func main() {
 		runtime = dockerRT
 	}
 
+	credKeyring, err := credential.NewKeyring(cfg.SecretKey)
+	if err != nil {
+		logger.Error("ssh credential keyring failed", "error", err)
+		os.Exit(1)
+	}
 	gameboxService := gamebox.NewService(gamebox.ServiceConfig{
 		Pool:        pool,
 		Logger:      logger,
@@ -120,6 +126,7 @@ func main() {
 		Ports:       gamebox.PortPool{Start: int32(cfg.PortRangeStart), End: int32(cfg.PortRangeEnd)},
 		Concurrency: cfg.GameboxConcurrency,
 		Publisher:   publisher,
+		Credentials: credKeyring,
 	})
 
 	keyring, err := flag.NewKeyring(cfg.SecretKey)

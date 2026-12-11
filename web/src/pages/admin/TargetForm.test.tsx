@@ -33,6 +33,9 @@ function completeTarget(overrides: Partial<Target> = {}): Target {
     defense_points: 30,
     enabled: true,
     order_index: 0,
+    ssh_enabled: false,
+    ssh_port: null,
+    ssh_user: 'root',
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -164,12 +167,25 @@ describe('TargetForm', () => {
       defense_points: null,
       enabled: true,
       order_index: 0,
+      ssh_enabled: false,
+      ssh_port: null,
+      ssh_user: 'root',
     })
   })
 
   it('prefills an existing target and keeps nullable defense points', async () => {
     const onSubmit = vi.fn()
-    render(<TargetForm initial={completeTarget({ defense_points: null })} onSubmit={onSubmit} />)
+    render(
+      <TargetForm
+        initial={completeTarget({
+          defense_points: null,
+          ssh_enabled: true,
+          ssh_port: 2222,
+          ssh_user: 'deploy',
+        })}
+        onSubmit={onSubmit}
+      />,
+    )
 
     expect(screen.getByLabelText('靶机名称')).toHaveValue('web')
     expect(screen.getByLabelText('镜像')).toHaveValue('nginx:1.27')
@@ -179,6 +195,9 @@ describe('TargetForm', () => {
     )
     expect(screen.getByLabelText('CPU 限制')).toHaveValue(0.5)
     expect(screen.getByLabelText('防守分（留空继承赛事）')).toHaveValue(null)
+    expect(screen.getByLabelText('启用 SSH')).toBeChecked()
+    expect(screen.getByLabelText('SSH 用户')).toHaveValue('deploy')
+    expect(screen.getByLabelText('SSH 端口')).toHaveValue(2222)
 
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
 
@@ -195,6 +214,89 @@ describe('TargetForm', () => {
       attack_points: 50,
       defense_points: null,
       order_index: 0,
+      ssh_enabled: true,
+      ssh_port: 2222,
+      ssh_user: 'deploy',
     })
+  })
+
+  it('defaults an enabled SSH port to 22 when the field is empty', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 端口'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      ssh_enabled: true,
+      ssh_port: 22,
+      ssh_user: 'root',
+    })
+  })
+
+  it('clears the SSH port when SSH is disabled', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 端口'), { target: { value: '2222' } })
+    fireEvent.change(screen.getByLabelText('SSH 用户'), { target: { value: 'player' } })
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      ssh_enabled: false,
+      ssh_port: null,
+      ssh_user: 'player',
+    })
+  })
+
+  it('ignores invalid SSH fields while SSH is disabled', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 用户'), { target: { value: 'bad user:name' } })
+    fireEvent.change(screen.getByLabelText('SSH 端口'), { target: { value: '0' } })
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('SSH 用户需为 1–32 个非空白、非冒号字符')).not.toBeInTheDocument()
+    expect(screen.queryByText('SSH 端口需在 1–65535 之间')).not.toBeInTheDocument()
+  })
+
+  it('rejects an SSH port equal to the internal port', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 端口'), { target: { value: '80' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    expect(await screen.findByText('SSH 端口不能与服务端口相同')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('rejects an SSH user with whitespace or a colon', async () => {
+    const onSubmit = vi.fn()
+    render(<TargetForm onSubmit={onSubmit} />)
+
+    fillBaseFields()
+    fireEvent.click(screen.getByLabelText('启用 SSH'))
+    fireEvent.change(screen.getByLabelText('SSH 用户'), { target: { value: 'bad user' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加靶机' }))
+
+    expect(
+      await screen.findByText('SSH 用户需为 1–32 个非空白、非冒号字符'),
+    ).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

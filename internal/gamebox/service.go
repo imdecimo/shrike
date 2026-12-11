@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/decimo/shrike/internal/credential"
 	"github.com/decimo/shrike/internal/event"
 	"github.com/decimo/shrike/internal/realtime"
 	"github.com/decimo/shrike/internal/store/db"
@@ -25,6 +26,7 @@ var (
 	ErrEventState     = errors.New("gamebox: 当前赛事状态不允许该操作")
 	ErrBusy           = errors.New("gamebox: 实例正在创建或重置")
 	ErrGameboxesExist = errors.New("gamebox: 仍有未回收的实例")
+	ErrSSHUnavailable = errors.New("gamebox: SSH 凭据不可用")
 )
 
 const (
@@ -58,6 +60,7 @@ type ServiceConfig struct {
 	Ports       PortPool
 	Concurrency int
 	Publisher   *realtime.Publisher
+	Credentials *credential.Keyring
 }
 
 type Service struct {
@@ -70,6 +73,7 @@ type Service struct {
 	locks       sync.Map
 	resetLocks  sync.Map
 	pub         *realtime.Publisher
+	credentials *credential.Keyring
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -82,7 +86,7 @@ func NewService(cfg ServiceConfig) *Service {
 	return &Service{
 		pool: cfg.Pool, q: db.New(cfg.Pool), rt: cfg.Runtime,
 		ports: cfg.Ports, log: cfg.Logger, concurrency: cfg.Concurrency,
-		pub: cfg.Publisher,
+		pub: cfg.Publisher, credentials: cfg.Credentials,
 	}
 }
 
@@ -347,9 +351,11 @@ func (s *Service) WriteFile(ctx context.Context, gameboxID int64, path string, c
 		return ErrNotFound
 	}
 	handle := Handle{
-		ContainerID:  detail.Gamebox.ContainerID.String,
-		InternalPort: detail.Target.InternalPort,
-		HostPort:     int32From(detail.Gamebox.HostPort),
+		ContainerID:     detail.Gamebox.ContainerID.String,
+		InternalPort:    detail.Target.InternalPort,
+		HostPort:        int32From(detail.Gamebox.HostPort),
+		SSHInternalPort: sshInternalPort(detail.Target),
+		SSHHostPort:     int32From(detail.Gamebox.SshHostPort),
 	}
 	return s.rt.WriteFile(ctx, handle, path, content)
 }
@@ -389,15 +395,23 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 	if gb.ContainerID.Valid {
 		handle := Handle{
 			ContainerID: gb.ContainerID.String, InternalPort: tg.InternalPort,
-			HostPort: int32From(gb.HostPort),
+			HostPort:        int32From(gb.HostPort),
+			SSHInternalPort: sshInternalPort(tg), SSHHostPort: int32From(gb.SshHostPort),
 		}
 		st, inspectErr := s.rt.Inspect(ctx, handle)
 		switch {
 		case inspectErr == nil && st.Running:
+			if !tg.SshEnabled {
+				if err := s.releasePortKind(ctx, gb, "ssh"); err != nil {
+					return false, err
+				}
+			}
 			fctx, cancel := finalizeContext()
 			defer cancel()
 			return false, s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 				ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
+				SshHostPort:           sshHostPortParam(tg, st.SSHHostPort),
+				SshPasswordCiphertext: gb.SshPasswordCiphertext,
 			})
 		case inspectErr != nil && !errors.Is(inspectErr, ErrNotFound):
 			return false, inspectErr
@@ -428,12 +442,17 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		s.failGamebox(gameboxID, err)
 		return false, err
 	}
-	port, _, err := s.ensurePort(ctx, claimed)
+	port, sshPort, err := s.ensurePorts(ctx, claimed, tg)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return false, err
 	}
-	spec, err := buildSpec(claimed, tg, network, port)
+	sshPassword, sshCipher, err := s.sshCredential(tg)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return false, err
+	}
+	spec, err := buildSpec(claimed, tg, network, port, sshPort, sshPassword)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return false, err
@@ -441,9 +460,9 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 
 	handle, err := s.rt.Create(ctx, spec)
 	if err != nil && isPortConflict(err) {
-		newPort, allocErr := s.reallocatePort(ctx, claimed)
+		newPort, newSSHPort, allocErr := s.reallocatePorts(ctx, claimed, tg)
 		if allocErr == nil {
-			spec.HostPort = newPort
+			spec.HostPort, spec.SSHHostPort = newPort, newSSHPort
 			handle, err = s.rt.Create(ctx, spec)
 		}
 	}
@@ -455,6 +474,8 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 	defer cancel()
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
+		SshHostPort:           sshHostPortParam(tg, handle.SSHHostPort),
+		SshPasswordCiphertext: sshCipher,
 	}); err != nil {
 		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
@@ -464,10 +485,23 @@ func (s *Service) provisionOne(ctx context.Context, gameboxID int64) (bool, erro
 		"container_id": handle.ContainerID,
 		"host_port":    handle.HostPort,
 	})
+	if len(sshCipher) > 0 {
+		s.auditSSHRotated(gb.EventID, gameboxID, nil)
+	}
 	return true, nil
 }
 
-func buildSpec(gb db.Gamebox, tg db.Target, network string, port int32) (Spec, error) {
+// auditSSHRotated records that a fresh password replaced the previous one. The
+// detail stays limited to the identifiers: passwords and ports never enter the
+// audit log.
+func (s *Service) auditSSHRotated(eventID, gameboxID int64, actor *int64) {
+	s.audit(eventID, gameboxID, actor, "gamebox.ssh.rotated", map[string]any{
+		"gamebox_id": gameboxID,
+		"event_id":   eventID,
+	})
+}
+
+func buildSpec(gb db.Gamebox, tg db.Target, network string, port, sshHostPort int32, sshPassword string) (Spec, error) {
 	in := target.FromDB(tg)
 	env := in.Env
 	if env == nil {
@@ -485,52 +519,185 @@ func buildSpec(gb db.Gamebox, tg db.Target, network string, port int32) (Spec, e
 	if pids <= 0 {
 		pids = 256
 	}
-	return Spec{
+	spec := Spec{
 		GameboxID: gb.ID, EventID: gb.EventID, TeamID: gb.TeamID, TargetID: gb.TargetID,
 		Image: tg.Image, InternalPort: tg.InternalPort, HostPort: port, Env: env,
-		CPULimit: cpu, MemoryMB: mem, PIDsLimit: pids, NetworkName: network,
+		SSHHostPort: sshHostPort,
+		CPULimit:    cpu, MemoryMB: mem, PIDsLimit: pids, NetworkName: network,
+	}
+	if tg.SshEnabled {
+		spec.SSHInternalPort = tg.SshPort.Int32
+		if sshPassword != "" {
+			spec.Env["SSH_USER"] = tg.SshUser
+			spec.Env["SSH_PASSWORD"] = sshPassword
+			spec.Env["SSH_PORT"] = strconv.Itoa(int(tg.SshPort.Int32))
+		}
+	}
+	return spec, nil
+}
+
+// sshCredential mints the password injected into a new container together with
+// its encrypted form for the gamebox row. Targets without SSH get neither.
+func (s *Service) sshCredential(tg db.Target) (string, []byte, error) {
+	if !tg.SshEnabled {
+		return "", nil, nil
+	}
+	if s.credentials == nil {
+		return "", nil, errors.New("gamebox: SSH 凭据密钥未配置")
+	}
+	password, err := credential.GeneratePassword()
+	if err != nil {
+		return "", nil, err
+	}
+	ciphertext, err := s.credentials.Encrypt(password)
+	if err != nil {
+		return "", nil, err
+	}
+	return password, ciphertext, nil
+}
+
+// SSHCredential is the API-facing connection info for one gamebox. Host is
+// filled by the caller, which is the only layer that knows PUBLIC_HOST.
+type SSHCredential struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Host     string `json:"host"`
+	Port     int32  `json:"port"`
+}
+
+// SSHCredential decrypts the password of a running gamebox whose target
+// enables SSH. Unavailable states (disabled, not running, no port, no stored
+// ciphertext) return ErrSSHUnavailable so callers can omit the field without
+// logging; decryption failures return the underlying error.
+func (s *Service) SSHCredential(ctx context.Context, gameboxID int64) (SSHCredential, error) {
+	gb, err := s.q.GetGamebox(ctx, gameboxID)
+	if err != nil {
+		return SSHCredential{}, err
+	}
+	tg, err := s.q.GetTarget(ctx, gb.TargetID)
+	if err != nil {
+		return SSHCredential{}, err
+	}
+	if !tg.SshEnabled || gb.Status != "running" || !gb.SshHostPort.Valid || len(gb.SshPasswordCiphertext) == 0 {
+		return SSHCredential{}, ErrSSHUnavailable
+	}
+	if s.credentials == nil {
+		return SSHCredential{}, errors.New("gamebox: SSH 凭据密钥未配置")
+	}
+	password, err := s.credentials.Decrypt(gb.SshPasswordCiphertext)
+	if err != nil {
+		return SSHCredential{}, err
+	}
+	return SSHCredential{
+		Username: tg.SshUser,
+		Password: password,
+		Port:     gb.SshHostPort.Int32,
 	}, nil
 }
 
-func (s *Service) ensurePort(ctx context.Context, gb db.Gamebox) (int32, bool, error) {
-	if gb.HostPort.Valid {
-		port := gb.HostPort.Int32
+// ensurePorts returns the host ports for both published kinds. SSH is only
+// allocated when the target enables it; the service port always exists.
+func (s *Service) ensurePorts(ctx context.Context, gb db.Gamebox, tg db.Target) (servicePort, sshPort int32, err error) {
+	servicePort, _, err = s.ensurePortKind(ctx, gb, "service")
+	if err != nil {
+		return 0, 0, err
+	}
+	if tg.SshEnabled {
+		sshPort, _, err = s.ensurePortKind(ctx, gb, "ssh")
+		return servicePort, sshPort, err
+	}
+	if err := s.releasePortKind(ctx, gb, "ssh"); err != nil {
+		return 0, 0, err
+	}
+	return servicePort, 0, nil
+}
+
+// releasePortKind frees the gamebox's allocation of one kind. Disabling SSH on
+// a target must not keep the old SSH port reserved for the rest of the event.
+func (s *Service) releasePortKind(ctx context.Context, gb db.Gamebox, kind string) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM port_allocations WHERE gamebox_id=$1 AND kind=$2`, gb.ID, kind)
+		return err
+	})
+}
+
+func (s *Service) ensurePortKind(ctx context.Context, gb db.Gamebox, kind string) (int32, bool, error) {
+	var current int32
+	switch kind {
+	case "service":
+		current = int32From(gb.HostPort)
+	case "ssh":
+		current = int32From(gb.SshHostPort)
+	default:
+		return 0, false, fmt.Errorf("gamebox: 未知端口类型 %q", kind)
+	}
+	if current > 0 {
 		allocs, err := s.q.GetPortAllocationForGamebox(ctx, gb.ID)
 		if err != nil {
 			return 0, false, err
 		}
 		owned := false
 		for _, alloc := range allocs {
-			if alloc.Port == port {
+			if alloc.Port == current && alloc.Kind == kind {
 				owned = true
 				break
 			}
 		}
-		if owned && PortFree(port) {
-			return port, true, nil
+		if owned && PortFree(current) {
+			return current, true, nil
 		}
 	}
-	port, err := s.allocatePort(ctx, gb)
+	port, err := s.allocatePort(ctx, gb, kind)
 	return port, false, err
 }
 
-// allocatePort hands the gamebox a fresh port in one transaction. The new
-// allocation is inserted before stale rows are deleted: PortPool.Allocate
-// returns the lowest free port, so releasing first would hand back the very
-// port Docker just rejected.
-func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
+// allocatePort hands the gamebox a fresh port of one kind in one transaction.
+// The unique (gamebox_id, kind) index allows one row per kind, so the stale
+// row is detached instead of replaced: it keeps the rejected port reserved
+// while the pool picks a new one, then it is deleted. Releasing the port first
+// would hand back the very port Docker just rejected. Rows of the other kind
+// are never touched.
+func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox, kind string) (int32, error) {
 	var port int32
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		allocated, err := s.ports.Allocate(ctx, tx, gb.EventID, gb.ID)
+		rows, err := tx.Query(ctx,
+			`SELECT port FROM port_allocations WHERE gamebox_id=$1 AND kind=$2`, gb.ID, kind)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM port_allocations WHERE gamebox_id=$1 AND port<>$2`, gb.ID, allocated); err != nil {
+		var stale []int32
+		for rows.Next() {
+			var p int32
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return err
+			}
+			stale = append(stale, p)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
+		rows.Close()
+		if len(stale) > 0 {
+			if _, err := tx.Exec(ctx,
+				`UPDATE port_allocations SET gamebox_id=NULL WHERE gamebox_id=$1 AND kind=$2`, gb.ID, kind); err != nil {
+				return err
+			}
+		}
+		allocated, err := s.ports.Allocate(ctx, tx, gb.EventID, gb.ID, kind)
+		if err != nil {
+			return err
+		}
+		if len(stale) > 0 {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM port_allocations WHERE gamebox_id IS NULL AND kind=$2 AND port = ANY($1)`, stale, kind); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, allocated); err != nil {
+			portColumnUpdate(kind), gb.ID, allocated); err != nil {
 			return err
 		}
 		port = allocated
@@ -539,8 +706,45 @@ func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error
 	return port, err
 }
 
-func (s *Service) reallocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
-	return s.allocatePort(ctx, gb)
+// portColumnUpdate keeps the gamebox row and its allocation in sync. Callers
+// pass one of the fixed kinds, so the column name is a literal.
+func portColumnUpdate(kind string) string {
+	if kind == "ssh" {
+		return `UPDATE gameboxes SET ssh_host_port=$2, updated_at=now() WHERE id=$1`
+	}
+	return `UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`
+}
+
+func (s *Service) reallocatePort(ctx context.Context, gb db.Gamebox, kind string) (int32, error) {
+	return s.allocatePort(ctx, gb, kind)
+}
+
+// reallocatePorts releases and reassigns every kind this target publishes. A
+// conflicting publish error does not say which port clashed, so both are
+// renewed before the single retry.
+func (s *Service) reallocatePorts(ctx context.Context, gb db.Gamebox, tg db.Target) (servicePort, sshPort int32, err error) {
+	servicePort, err = s.reallocatePort(ctx, gb, "service")
+	if err != nil {
+		return 0, 0, err
+	}
+	if tg.SshEnabled {
+		sshPort, err = s.reallocatePort(ctx, gb, "ssh")
+	}
+	return servicePort, sshPort, err
+}
+
+func sshInternalPort(tg db.Target) int32 {
+	if tg.SshEnabled {
+		return tg.SshPort.Int32
+	}
+	return 0
+}
+
+func sshHostPortParam(tg db.Target, port int32) pgtype.Int4 {
+	if !tg.SshEnabled || port <= 0 {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: port, Valid: true}
 }
 
 // discardContainer removes a container whose creation succeeded but whose id
@@ -680,11 +884,13 @@ func EnqueueProvision(ctx context.Context, q *db.Queries, eventID int64) (db.Job
 }
 
 type ResetResult struct {
-	GameboxID   int64  `json:"gamebox_id"`
-	ContainerID string `json:"container_id"`
-	HostPort    int32  `json:"host_port"`
-	PortChanged bool   `json:"port_changed"`
-	OldPort     *int32 `json:"old_port,omitempty"`
+	GameboxID      int64  `json:"gamebox_id"`
+	ContainerID    string `json:"container_id"`
+	HostPort       int32  `json:"host_port"`
+	PortChanged    bool   `json:"port_changed"`
+	OldPort        *int32 `json:"old_port,omitempty"`
+	SSHHostPort    int32  `json:"ssh_host_port,omitempty"`
+	SSHPortChanged bool   `json:"ssh_port_changed,omitempty"`
 }
 
 func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (ResetResult, error) {
@@ -748,8 +954,12 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		return ResetResult{}, err
 	}
 	oldPort := int32From(claimed.HostPort)
+	oldSSHPort := int32From(claimed.SshHostPort)
 	if claimed.ContainerID.Valid {
-		handle := Handle{ContainerID: claimed.ContainerID.String, InternalPort: tg.InternalPort, HostPort: oldPort}
+		handle := Handle{
+			ContainerID: claimed.ContainerID.String, InternalPort: tg.InternalPort,
+			HostPort: oldPort, SSHInternalPort: sshInternalPort(tg), SSHHostPort: oldSSHPort,
+		}
 		if err := s.rt.Stop(ctx, handle); err != nil && !errors.Is(err, ErrNotFound) {
 			s.failGamebox(gameboxID, err)
 			return ResetResult{}, err
@@ -769,23 +979,32 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
-	port, _, err := s.ensurePort(ctx, claimed)
+	port, sshPort, err := s.ensurePorts(ctx, claimed, tg)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	portChanged := oldPort > 0 && port != oldPort
-	spec, err := buildSpec(claimed, tg, network, port)
+	// A box that gains its first SSH port has changed too, even though the old
+	// port was zero.
+	sshPortChanged := sshPort > 0 && sshPort != oldSSHPort
+	sshPassword, sshCipher, err := s.sshCredential(tg)
+	if err != nil {
+		s.failGamebox(gameboxID, err)
+		return ResetResult{}, err
+	}
+	spec, err := buildSpec(claimed, tg, network, port, sshPort, sshPassword)
 	if err != nil {
 		s.failGamebox(gameboxID, err)
 		return ResetResult{}, err
 	}
 	handle, err := s.rt.Create(ctx, spec)
 	if err != nil && isPortConflict(err) {
-		newPort, allocErr := s.reallocatePort(ctx, claimed)
+		newPort, newSSHPort, allocErr := s.reallocatePorts(ctx, claimed, tg)
 		if allocErr == nil {
-			portChanged = true
-			spec.HostPort = newPort
+			portChanged = portChanged || (oldPort > 0 && newPort != oldPort)
+			sshPortChanged = sshPortChanged || (newSSHPort > 0 && newSSHPort != oldSSHPort)
+			spec.HostPort, spec.SSHHostPort = newPort, newSSHPort
 			handle, err = s.rt.Create(ctx, spec)
 		}
 	}
@@ -797,6 +1016,8 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 	defer cancelFinalize()
 	if err := s.q.SetGameboxRunning(fctx, db.SetGameboxRunningParams{
 		ID: claimed.ID, ContainerID: handle.ContainerID, HostPort: handle.HostPort,
+		SshHostPort:           sshHostPortParam(tg, handle.SSHHostPort),
+		SshPasswordCiphertext: sshCipher,
 	}); err != nil {
 		s.discardContainer(handle)
 		s.failGamebox(gameboxID, err)
@@ -805,9 +1026,13 @@ func (s *Service) Reset(ctx context.Context, gameboxID int64, actor *int64) (Res
 	result := ResetResult{
 		GameboxID: claimed.ID, ContainerID: handle.ContainerID,
 		HostPort: handle.HostPort, PortChanged: portChanged,
+		SSHHostPort: handle.SSHHostPort, SSHPortChanged: sshPortChanged,
 	}
 	if oldPort > 0 {
 		result.OldPort = &oldPort
+	}
+	if len(sshCipher) > 0 {
+		s.auditSSHRotated(claimed.EventID, claimed.ID, actor)
 	}
 	s.audit(claimed.EventID, claimed.ID, actor, "gamebox.reset", map[string]any{
 		"old_container_id": textFrom(claimed.ContainerID),
@@ -896,10 +1121,11 @@ func (s *Service) Teardown(ctx context.Context, eventID int64, remove bool) (Tea
 }
 
 type PortMismatch struct {
-	GameboxID int64 `json:"gamebox_id"`
-	TargetID  int64 `json:"target_id"`
-	DBPort    int32 `json:"db_port"`
-	Actual    int32 `json:"actual_port"`
+	GameboxID int64  `json:"gamebox_id"`
+	TargetID  int64  `json:"target_id"`
+	Kind      string `json:"kind,omitempty"`
+	DBPort    int32  `json:"db_port"`
+	Actual    int32  `json:"actual_port"`
 }
 
 type ReconcileReport struct {
@@ -937,7 +1163,8 @@ func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileR
 		}
 		handle := Handle{
 			ContainerID: gb.ContainerID.String, InternalPort: tg.InternalPort,
-			HostPort: int32From(gb.HostPort),
+			HostPort:        int32From(gb.HostPort),
+			SSHInternalPort: sshInternalPort(tg), SSHHostPort: int32From(gb.SshHostPort),
 		}
 		st, err := s.rt.Inspect(ctx, handle)
 		if errors.Is(err, ErrNotFound) {
@@ -964,18 +1191,32 @@ func (s *Service) ReconcileEvent(ctx context.Context, eventID int64) (ReconcileR
 		}
 		if st.HostPort > 0 && st.HostPort != int32From(gb.HostPort) {
 			mismatch := PortMismatch{
-				GameboxID: gb.ID, TargetID: gb.TargetID,
+				GameboxID: gb.ID, TargetID: gb.TargetID, Kind: "service",
 				DBPort: int32From(gb.HostPort), Actual: st.HostPort,
 			}
-			if err := s.reconcilePort(ctx, gb, st.HostPort); err != nil {
+			if err := s.reconcilePort(ctx, gb, st.HostPort, "service"); err != nil {
 				report.Errors++
 				report.Messages = append(report.Messages, "修复端口失败: "+err.Error())
 			} else {
 				report.PortMismatches = append(report.PortMismatches, mismatch)
 			}
 		}
+		if tg.SshEnabled && st.SSHHostPort > 0 && st.SSHHostPort != int32From(gb.SshHostPort) {
+			mismatch := PortMismatch{
+				GameboxID: gb.ID, TargetID: gb.TargetID, Kind: "ssh",
+				DBPort: int32From(gb.SshHostPort), Actual: st.SSHHostPort,
+			}
+			if err := s.reconcilePort(ctx, gb, st.SSHHostPort, "ssh"); err != nil {
+				report.Errors++
+				report.Messages = append(report.Messages, "修复 SSH 端口失败: "+err.Error())
+			} else {
+				report.PortMismatches = append(report.PortMismatches, mismatch)
+			}
+		}
 		if err := s.q.SetGameboxRunning(ctx, db.SetGameboxRunningParams{
 			ID: gb.ID, ContainerID: st.ContainerID, HostPort: st.HostPort,
+			SshHostPort:           sshHostPortParam(tg, st.SSHHostPort),
+			SshPasswordCiphertext: gb.SshPasswordCiphertext,
 		}); err != nil {
 			report.Errors++
 			continue
@@ -1044,22 +1285,23 @@ func (s *Service) ReconcileAll(ctx context.Context) (ReconcileReport, error) {
 	return total, nil
 }
 
-func (s *Service) reconcilePort(ctx context.Context, gb db.Gamebox, actual int32) error {
+func (s *Service) reconcilePort(ctx context.Context, gb db.Gamebox, actual int32, kind string) error {
 	if s.ports.Start > 0 && (actual < s.ports.Start || actual > s.ports.End) {
 		return fmt.Errorf("实际端口 %d 不在端口池 %d-%d 内", actual, s.ports.Start, s.ports.End)
 	}
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		if err := q.DeletePortAllocationsForGamebox(ctx, gb.ID); err != nil {
+		if err := q.DeletePortAllocationsForGameboxKind(ctx, db.DeletePortAllocationsForGameboxKindParams{
+			GameboxID: gb.ID, Kind: kind,
+		}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO port_allocations (port, event_id, gamebox_id) VALUES ($1,$2,$3)`,
-			actual, gb.EventID, gb.ID); err != nil {
+			`INSERT INTO port_allocations (port, event_id, gamebox_id, kind) VALUES ($1,$2,$3,$4)`,
+			actual, gb.EventID, gb.ID, kind); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx,
-			`UPDATE gameboxes SET host_port=$2, updated_at=now() WHERE id=$1`, gb.ID, actual)
+		_, err := tx.Exec(ctx, portColumnUpdate(kind), gb.ID, actual)
 		return err
 	})
 }

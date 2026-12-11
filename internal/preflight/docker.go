@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,9 +61,22 @@ func (p DockerProbe) CheckTarget(ctx context.Context, t db.Target) (checks []Che
 	if t.FlagDelivery == "file" || t.FlagDelivery == "checker" {
 		flag = randomFlag()
 	}
+	env := in.Env
+	if in.SSHEnabled {
+		// Images that start sshd expect the same variables the gamebox runtime
+		// injects. Preflight still publishes only the service port, so the SSH
+		// ports stay zero and the password is throwaway.
+		env = make(map[string]string, len(in.Env)+3)
+		for key, value := range in.Env {
+			env[key] = value
+		}
+		env["SSH_USER"] = in.SSHUser
+		env["SSH_PASSWORD"] = randomHex(12)
+		env["SSH_PORT"] = strconv.Itoa(in.SSHPort)
+	}
 	spec := gamebox.Spec{
 		EventID: t.EventID, TargetID: t.ID, Image: t.Image,
-		InternalPort: t.InternalPort, HostPort: 0, Env: in.Env,
+		InternalPort: t.InternalPort, HostPort: 0, Env: env,
 		CPULimit: in.CPULimit, MemoryMB: int64(t.MemoryMb), PIDsLimit: int64(t.PidsLimit),
 		NetworkName: network, Preflight: true,
 		Name: fmt.Sprintf("awd-preflight-%d-%s", t.ID, randomHex(4)),
