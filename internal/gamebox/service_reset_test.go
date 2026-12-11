@@ -63,6 +63,14 @@ func TestResetReallocatesWhenPortIsBusy(t *testing.T) {
 	svc := newTestService(pool, fake, PortPool{Start: 19140, End: 19150})
 	before := provisionOneBox(t, svc, eventID)
 
+	// A pre-existing SSH allocation must survive a service-port reallocation.
+	const sshPort = int32(19151)
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO port_allocations (port, event_id, gamebox_id, kind) VALUES ($1,$2,$3,'ssh')`,
+		sshPort, eventID, before.ID); err != nil {
+		t.Fatalf("seed ssh allocation: %v", err)
+	}
+
 	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(int(*before.HostPort)))
 	if err != nil {
 		t.Skipf("cannot occupy gamebox port: %v", err)
@@ -75,6 +83,35 @@ func TestResetReallocatesWhenPortIsBusy(t *testing.T) {
 	}
 	if !res.PortChanged || res.HostPort == *before.HostPort {
 		t.Fatalf("reset result = %+v, want a different port", res)
+	}
+
+	var keptSSHPort int32
+	if err := pool.QueryRow(context.Background(),
+		`SELECT port FROM port_allocations WHERE gamebox_id=$1 AND kind='ssh'`,
+		before.ID).Scan(&keptSSHPort); err != nil {
+		t.Fatalf("ssh allocation lost after reallocation: %v", err)
+	}
+	if keptSSHPort != sshPort {
+		t.Fatalf("ssh port = %d, want %d", keptSSHPort, sshPort)
+	}
+	var serviceCount int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM port_allocations WHERE gamebox_id=$1 AND kind='service'`,
+		before.ID).Scan(&serviceCount); err != nil {
+		t.Fatalf("count service allocations: %v", err)
+	}
+	if serviceCount != 1 {
+		t.Fatalf("service allocations = %d, want 1", serviceCount)
+	}
+	var servicePort int32
+	if err := pool.QueryRow(context.Background(),
+		`SELECT port FROM port_allocations WHERE gamebox_id=$1 AND kind='service'`,
+		before.ID).Scan(&servicePort); err != nil {
+		t.Fatalf("read service allocation: %v", err)
+	}
+	if servicePort != res.HostPort || servicePort == *before.HostPort {
+		t.Fatalf("service port = %d (reset port %d, old %d), want the new reallocated port",
+			servicePort, res.HostPort, *before.HostPort)
 	}
 }
 

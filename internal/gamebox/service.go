@@ -522,7 +522,8 @@ func (s *Service) ensurePort(ctx context.Context, gb db.Gamebox) (int32, bool, e
 func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error) {
 	var port int32
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT port FROM port_allocations WHERE gamebox_id=$1`, gb.ID)
+		rows, err := tx.Query(ctx,
+			`SELECT port FROM port_allocations WHERE gamebox_id=$1 AND kind='service'`, gb.ID)
 		if err != nil {
 			return err
 		}
@@ -542,7 +543,7 @@ func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error
 		rows.Close()
 		if len(stale) > 0 {
 			if _, err := tx.Exec(ctx,
-				`UPDATE port_allocations SET gamebox_id=NULL WHERE gamebox_id=$1`, gb.ID); err != nil {
+				`UPDATE port_allocations SET gamebox_id=NULL WHERE gamebox_id=$1 AND kind='service'`, gb.ID); err != nil {
 				return err
 			}
 		}
@@ -552,7 +553,7 @@ func (s *Service) allocatePort(ctx context.Context, gb db.Gamebox) (int32, error
 		}
 		if len(stale) > 0 {
 			if _, err := tx.Exec(ctx,
-				`DELETE FROM port_allocations WHERE gamebox_id IS NULL AND port = ANY($1)`, stale); err != nil {
+				`DELETE FROM port_allocations WHERE gamebox_id IS NULL AND kind='service' AND port = ANY($1)`, stale); err != nil {
 				return err
 			}
 		}
